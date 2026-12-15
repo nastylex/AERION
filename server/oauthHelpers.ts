@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
+import type { Request } from 'express';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
-const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_SESSIONS = 5000;
+const MAX_TRACKED_TOKENS = 2000;
 
 export interface GitHubUserProfile {
   id: number;
@@ -13,66 +13,215 @@ export interface GitHubUserProfile {
   profileUrl: string;
 }
 
-interface PendingStateEntry {
-  nonceHash: string;
-  expiresAt: number;
-}
-
 interface SessionEntry {
+  sid: string;
   accessToken: string;
   user: GitHubUserProfile;
   expiresAt: number;
 }
 
+interface SignedStatePayload {
+  jti: string;
+  nonceHash: string;
+  exp: number;
+}
+
+interface EncryptedSessionPayload {
+  sid: string;
+  accessToken: string;
+  user: GitHubUserProfile;
+  exp: number;
+}
+
 const globalStore = globalThis as typeof globalThis & {
-  __aerionOAuthPendingStates?: Map<string, PendingStateEntry>;
-  __aerionOAuthSessions?: Map<string, SessionEntry>;
+  __aerionEphemeralSecret?: string;
+  __aerionUsedStateIds?: Map<string, number>;
+  __aerionRevokedSids?: Map<string, number>;
 };
 
-const pendingStates = (globalStore.__aerionOAuthPendingStates ??= new Map());
-const sessions = (globalStore.__aerionOAuthSessions ??= new Map());
+const usedStateIds = (globalStore.__aerionUsedStateIds ??= new Map());
+const revokedSids = (globalStore.__aerionRevokedSids ??= new Map());
 
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
 
-export function getAppUrl(): string {
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
-  return raw.replace(/\/+$/, '');
+function cleanEnv(name: string): string {
+  let val = process.env[name]?.trim() || '';
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'"))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
 }
 
-export function getExpectedOrigin(): string {
-  return new URL(getAppUrl()).origin;
+function getBaseSigningSecret(): string {
+  const configured =
+    cleanEnv('SESSION_SECRET') || cleanEnv('GITHUB_CLIENT_SECRET');
+  if (configured) {
+    return configured;
+  }
+  if (!globalStore.__aerionEphemeralSecret) {
+    globalStore.__aerionEphemeralSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalStore.__aerionEphemeralSecret;
 }
 
-export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
-  return Boolean(originHeader && originHeader === getExpectedOrigin());
+function getStateHmacKey(): Buffer {
+  return crypto
+    .createHmac('sha256', getBaseSigningSecret())
+    .update('aerion:oauth-state:v1')
+    .digest();
 }
 
-export function getRedirectUri(callbackPath = '/auth/callback'): string {
-  return `${getAppUrl()}${callbackPath}`;
+function getSessionEncKey(): Buffer {
+  return crypto
+    .createHmac('sha256', getBaseSigningSecret())
+    .update('aerion:session-enc:v1')
+    .digest();
+}
+
+function getRequestHost(req?: Request): string | null {
+  if (!req) return null;
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const rawHost =
+    (typeof forwardedHost === 'string'
+      ? forwardedHost.split(',')[0].trim()
+      : Array.isArray(forwardedHost)
+        ? forwardedHost[0]?.trim()
+        : undefined) || req.headers.host?.trim();
+  if (!rawHost || !/^[a-z0-9.-]+(:\d+)?$/i.test(rawHost)) {
+    return null;
+  }
+  return rawHost;
+}
+
+function getRequestOrigin(req?: Request): string | null {
+  if (!req) return null;
+  const host = getRequestHost(req);
+  if (!host) return null;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const rawProto =
+    typeof forwardedProto === 'string'
+      ? forwardedProto.split(',')[0].trim()
+      : Array.isArray(forwardedProto)
+        ? forwardedProto[0]?.trim()
+        : undefined;
+  const proto =
+    rawProto === 'http' || rawProto === 'https'
+      ? rawProto
+      : host.startsWith('localhost') || host.startsWith('127.0.0.1')
+        ? 'http'
+        : 'https';
+  return `${proto}://${host}`;
+}
+
+export function getAppUrl(req?: Request): string {
+  const configured = cleanEnv('APP_URL');
+  if (configured && configured !== 'MY_APP_URL') {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      return configured.replace(/\/+$/, '');
+    }
+  }
+
+  const reqOrigin = getRequestOrigin(req);
+  if (reqOrigin) {
+    return reqOrigin;
+  }
+
+  const vercelHost =
+    cleanEnv('VERCEL_PROJECT_PRODUCTION_URL') || cleanEnv('VERCEL_URL');
+  if (vercelHost) {
+    const cleanHost = vercelHost.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    return `https://${cleanHost}`;
+  }
+
+  return 'http://localhost:3000';
+}
+
+export function isAllowedRequestOrigin(req: Request): boolean {
+  const originHeader = req.headers.origin;
+  if (!originHeader) return false;
+
+  let origin: string;
+  try {
+    origin = new URL(originHeader).origin;
+  } catch {
+    return false;
+  }
+
+  const allowed = new Set<string>();
+  const configured = cleanEnv('APP_URL');
+  if (configured && configured !== 'MY_APP_URL') {
+    try {
+      allowed.add(new URL(configured).origin);
+    } catch {
+      // Ignore invalid APP_URL
+    }
+  }
+
+  const prodUrl = cleanEnv('VERCEL_PROJECT_PRODUCTION_URL');
+  if (prodUrl) {
+    allowed.add(`https://${prodUrl.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`);
+  }
+  const branchUrl = cleanEnv('VERCEL_URL');
+  if (branchUrl) {
+    allowed.add(`https://${branchUrl.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`);
+  }
+
+  const reqOrigin = getRequestOrigin(req);
+  if (reqOrigin && (!configured || configured === 'MY_APP_URL' || process.env['VERCEL'] === '1')) {
+    allowed.add(reqOrigin);
+  }
+
+  if (allowed.size === 0) {
+    allowed.add('http://localhost:3000');
+  }
+
+  return allowed.has(origin);
+}
+
+export function getRedirectUri(req?: Request, callbackPath = '/auth/callback'): string {
+  return `${getAppUrl(req)}${callbackPath}`;
 }
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+function pruneExpiryMap(map: Map<string, number>, now: number): void {
+  for (const [key, exp] of map.entries()) {
+    if (exp <= now) map.delete(key);
+  }
+  while (map.size >= MAX_TRACKED_TOKENS) {
+    const oldest = map.keys().next().value;
+    if (!oldest) break;
+    map.delete(oldest);
+  }
+}
+
 export function createOAuthState(): { state: string; nonce: string } {
   const now = Date.now();
-  for (const [key, entry] of pendingStates.entries()) {
-    if (entry.expiresAt <= now) pendingStates.delete(key);
-  }
-  while (pendingStates.size >= MAX_PENDING_STATES) {
-    const oldestKey = pendingStates.keys().next().value;
-    if (!oldestKey) break;
-    pendingStates.delete(oldestKey);
-  }
-  const state = crypto.randomBytes(32).toString('hex');
+  pruneExpiryMap(usedStateIds, now);
+
+  const jti = crypto.randomBytes(16).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
-  pendingStates.set(state, {
+  const payload: SignedStatePayload = {
+    jti,
     nonceHash: sha256Hex(nonce),
-    expiresAt: now + STATE_TTL_MS,
-  });
-  return { state, nonce };
+    exp: now + STATE_TTL_MS,
+  };
+
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getStateHmacKey())
+    .update(payloadB64)
+    .digest('base64url');
+
+  return { state: `${payloadB64}.${sigB64}`, nonce };
 }
 
 export function consumeOAuthState(
@@ -89,63 +238,145 @@ export function consumeOAuthState(
         'Browser blocked the OAuth cookie inside the preview frame. Open the standalone app tab to sign in.',
     };
   }
-  const entry = pendingStates.get(incomingState);
-  if (!entry) {
-    return {
-      ok: false,
-      reason: 'OAuth state expired or already used. Please try signing in again.',
-    };
+
+  const parts = incomingState.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, reason: 'Malformed OAuth state parameter.' };
   }
-  pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) {
+
+  const [payloadB64, incomingSig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getStateHmacKey())
+    .update(payloadB64)
+    .digest('base64url');
+
+  const expectedSigBuf = Buffer.from(expectedSig, 'utf8');
+  const incomingSigBuf = Buffer.from(incomingSig, 'utf8');
+  if (
+    expectedSigBuf.length !== incomingSigBuf.length ||
+    !crypto.timingSafeEqual(expectedSigBuf, incomingSigBuf)
+  ) {
+    return { ok: false, reason: 'Invalid OAuth state signature.' };
+  }
+
+  let payload: SignedStatePayload;
+  try {
+    payload = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8'),
+    ) as SignedStatePayload;
+  } catch {
+    return { ok: false, reason: 'Unreadable OAuth state payload.' };
+  }
+
+  const now = Date.now();
+  if (
+    !payload ||
+    typeof payload.jti !== 'string' ||
+    typeof payload.nonceHash !== 'string' ||
+    typeof payload.exp !== 'number'
+  ) {
+    return { ok: false, reason: 'Invalid OAuth state payload.' };
+  }
+
+  if (payload.exp <= now) {
     return { ok: false, reason: 'OAuth state expired. Please try signing in again.' };
   }
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  pruneExpiryMap(usedStateIds, now);
+  if (usedStateIds.has(payload.jti)) {
+    return {
+      ok: false,
+      reason: 'OAuth state already used. Please try signing in again.',
+    };
+  }
+  usedStateIds.set(payload.jti, payload.exp);
+
+  const expectedNonceBuf = Buffer.from(payload.nonceHash, 'utf8');
+  const actualNonceBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
   const valid =
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf);
+    expectedNonceBuf.length === actualNonceBuf.length &&
+    crypto.timingSafeEqual(expectedNonceBuf, actualNonceBuf);
 
   return valid
     ? { ok: true }
     : { ok: false, reason: 'Invalid OAuth state signature.' };
 }
 
-export function saveSession(
-  sessionId: string,
+export function createSessionToken(
   accessToken: string,
   user: GitHubUserProfile,
-): void {
-  const now = Date.now();
-  for (const [key, entry] of sessions.entries()) {
-    if (entry.expiresAt <= now) sessions.delete(key);
-  }
-  while (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (!oldestKey) break;
-    sessions.delete(oldestKey);
-  }
-  sessions.set(sessionId, {
+): string {
+  const sid = crypto.randomBytes(16).toString('hex');
+  const payload: EncryptedSessionPayload = {
+    sid,
     accessToken,
     user,
-    expiresAt: now + SESSION_TTL_MS,
-  });
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getSessionEncKey(), iv);
+  cipher.setAAD(Buffer.from('aerion:session:v1', 'utf8'));
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify(payload), 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+
+  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-export function getSession(sessionId: string | undefined): SessionEntry | null {
-  if (!sessionId) return null;
-  const entry = sessions.get(sessionId);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
+export function getSession(cookieValue: string | undefined): SessionEntry | null {
+  if (!cookieValue) return null;
+  const parts = cookieValue.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return null;
+
+  try {
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const encrypted = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getSessionEncKey(),
+      iv,
+    );
+    decipher.setAAD(Buffer.from('aerion:session:v1', 'utf8'));
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([
+      decipher.update(encrypted),
+      decipher.final(),
+    ]).toString('utf8');
+
+    const payload = JSON.parse(decrypted) as EncryptedSessionPayload;
+    const now = Date.now();
+    if (!payload || typeof payload.exp !== 'number' || payload.exp <= now) {
+      return null;
+    }
+
+    pruneExpiryMap(revokedSids, now);
+    if (revokedSids.has(payload.sid)) {
+      return null;
+    }
+
+    return {
+      sid: payload.sid,
+      accessToken: payload.accessToken,
+      user: payload.user,
+      expiresAt: payload.exp,
+    };
+  } catch {
     return null;
   }
-  return entry;
 }
 
-export function deleteSession(sessionId: string | undefined): void {
-  if (sessionId) sessions.delete(sessionId);
+export function deleteSession(cookieValue: string | undefined): void {
+  const session = getSession(cookieValue);
+  if (session) {
+    pruneExpiryMap(revokedSids, Date.now());
+    revokedSids.set(session.sid, session.expiresAt);
+  }
 }
 
 export function renderOAuthCallbackHtml(

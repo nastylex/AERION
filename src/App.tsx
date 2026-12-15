@@ -15,6 +15,7 @@ import { TopNav } from './components/TopNav';
 import { ClickPathRail } from './components/ClickPathRail';
 import { HyperbloomBackdrop } from './components/HyperbloomBackdrop';
 import { ParticleField } from './components/ParticleField';
+import { StickyDeckLayer } from './components/StickyDeckLayer';
 import {
   ApplicationPortal,
   type GitHubAuthStatus,
@@ -64,35 +65,53 @@ export function App() {
   }, [refreshAuthStatus]);
 
   useEffect(() => {
-    const sectionIds = CLICK_PATH_MILESTONES.map((m) => m.id);
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const id = entry.target.id;
-            setActiveSection(id);
-            setVisitedSections((prev) =>
-              prev.includes(id) ? prev : [...prev, id],
-            );
-          }
+    const updateActiveFromScroll = () => {
+      const triggerY = window.scrollY + window.innerHeight * 0.42;
+      let current = CLICK_PATH_MILESTONES[0].id;
+
+      for (const milestone of CLICK_PATH_MILESTONES) {
+        const anchor = document.getElementById(milestone.id);
+        if (!anchor) continue;
+        const absTop = anchor.getBoundingClientRect().top + window.scrollY;
+        if (absTop <= triggerY) {
+          current = milestone.id;
         }
-      },
-      { rootMargin: '-32% 0px -48% 0px', threshold: 0.05 },
-    );
+      }
 
-    for (const id of sectionIds) {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    }
+      setActiveSection(current);
+      setVisitedSections((prev) =>
+        prev.includes(current) ? prev : [...prev, current],
+      );
+    };
 
-    return () => observer.disconnect();
+    updateActiveFromScroll();
+    window.addEventListener('scroll', updateActiveFromScroll, { passive: true });
+    window.addEventListener('resize', updateActiveFromScroll);
+    return () => {
+      window.removeEventListener('scroll', updateActiveFromScroll);
+      window.removeEventListener('resize', updateActiveFromScroll);
+    };
   }, []);
 
   const handleSelectSection = (id: string) => {
     setActiveSection(id);
     setVisitedSections((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    const el = document.getElementById(id);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const anchor = document.getElementById(id);
+    if (!anchor) return;
+
+    const headerOffset = window.innerWidth < 1280 ? 98 : 57;
+    const targetY = Math.max(
+      0,
+      anchor.getBoundingClientRect().top + window.scrollY - headerOffset,
+    );
+    const prefersReduced = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+
+    window.scrollTo({
+      top: targetY,
+      behavior: prefersReduced ? 'auto' : 'smooth',
+    });
   };
 
   const handleChooseTeam = (team: 'RED' | 'BLUE') => {
@@ -106,15 +125,11 @@ export function App() {
       ? AERION_PROJECTS
       : AERION_PROJECTS.filter((p) => p.category === projectFilter);
 
-  const sectionFocusClass = (id: string) =>
-    `click-path-section ${
-      activeSection === id ? 'opacity-100 scale-100' : 'opacity-95'
-    }`;
-
   return (
     <div className="min-h-screen bg-[#07080d] text-slate-100">
       <TopNav
         githubUser={authStatus.user}
+        onNavigate={handleSelectSection}
         onSelectJoin={() => handleSelectSection('join')}
         onOpenPortal={() => setPortalOpen(true)}
       />
@@ -148,11 +163,13 @@ export function App() {
         onSelectSection={handleSelectSection}
       />
 
-      <main>
+      {/* Sticky Deck Stack: no overflow-hidden on <main> so sticky layers stack smoothly */}
+      <main className="relative bg-[#07080d]">
         {/* 01. VISION & HERO */}
-        <section
-          id="vision"
-          className={`relative min-h-[88vh] flex items-center overflow-hidden border-b border-white/10 ${sectionFocusClass('vision')}`}
+        <div id="vision" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={10}
+          className="relative flex items-center overflow-hidden border-b border-white/10"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-flight.jpeg"
@@ -202,12 +219,13 @@ export function App() {
               </div>
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 02. WHAT WE DO */}
-        <section
-          id="what-we-do"
-          className={`relative overflow-hidden border-b border-white/10 py-24 ${sectionFocusClass('what-we-do')}`}
+        <div id="what-we-do" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={11}
+          className="relative flex items-center overflow-hidden border-t border-white/15 py-20"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-horizon.jpeg"
@@ -215,7 +233,7 @@ export function App() {
             objectPosition="center center"
           />
 
-          <div className="relative z-10 mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="max-w-2xl">
               <p className="text-xs font-medium tracking-wide text-blue-300">
                 02. Mission & Architecture
@@ -248,12 +266,13 @@ export function App() {
               ))}
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 03. MEMBERS */}
-        <section
-          id="members"
-          className={`relative overflow-hidden border-b border-white/10 py-24 ${sectionFocusClass('members')}`}
+        <div id="members" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={12}
+          className="relative flex items-center overflow-hidden border-t border-white/15 py-20"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-bloom.jpeg"
@@ -261,7 +280,7 @@ export function App() {
             objectPosition="center center"
           />
 
-          <div className="relative z-10 mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <p className="text-xs font-medium tracking-wide text-amber-300">
@@ -295,12 +314,13 @@ export function App() {
               ))}
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 04. PROJECTS CREATED */}
-        <section
-          id="projects"
-          className={`relative overflow-hidden border-b border-white/10 py-24 ${sectionFocusClass('projects')}`}
+        <div id="projects" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={13}
+          className="relative flex items-center overflow-hidden border-t border-white/15 py-20"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-warp.jpeg"
@@ -308,7 +328,7 @@ export function App() {
             objectPosition="center center"
           />
 
-          <div className="relative z-10 mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="flex flex-wrap items-end justify-between gap-6">
               <div>
                 <p className="text-xs font-medium tracking-wide text-blue-300">
@@ -374,12 +394,13 @@ export function App() {
               ))}
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 05. HIGHLIGHT PROJECT: ONEBEAT */}
-        <section
-          id="onebeat"
-          className={`relative overflow-hidden border-b border-white/10 py-24 ${sectionFocusClass('onebeat')}`}
+        <div id="onebeat" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={14}
+          className="relative flex items-center overflow-hidden border-t border-white/15 py-20"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-neon.jpeg"
@@ -387,7 +408,7 @@ export function App() {
             objectPosition="center center"
           />
 
-          <div className="relative z-10 mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="rounded-lg border border-white/15 bg-[#090b12]/85 p-8 sm:p-10 backdrop-blur-md">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
                 <div>
@@ -435,12 +456,13 @@ export function App() {
               </div>
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 06. PEOPLE TO THANK */}
-        <section
-          id="thanks"
-          className={`relative overflow-hidden border-b border-white/10 py-24 ${sectionFocusClass('thanks')}`}
+        <div id="thanks" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={15}
+          className="relative flex items-center overflow-hidden border-t border-white/15 py-20"
         >
           <HyperbloomBackdrop
             imageSrc="/media/back-aura.jpeg"
@@ -448,7 +470,7 @@ export function App() {
             objectPosition="center 35%"
           />
 
-          <div className="relative z-10 mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="max-w-2xl">
               <p className="text-xs font-medium tracking-wide text-blue-300">
                 06. Community & Contributors
@@ -477,14 +499,15 @@ export function App() {
               ))}
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 07. DUAL-TEAM STRUCTURE (LIVE RED & BLUE PARTICLE MOVEMENTS) */}
-        <section
-          id="teams"
-          className={`border-b border-white/10 bg-[#07080d] py-24 ${sectionFocusClass('teams')}`}
+        <div id="teams" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={16}
+          className="relative flex items-center overflow-hidden border-t border-white/15 bg-[#07080d] py-20"
         >
-          <div className="mx-auto max-w-5xl px-6 xl:pl-24">
+          <div className="mx-auto w-full max-w-5xl px-6 xl:pl-24">
             <div className="max-w-2xl">
               <p className="text-xs font-medium tracking-wide text-slate-400">
                 07. Join Us · Dual-Team Architecture
@@ -560,113 +583,131 @@ export function App() {
               </div>
             </div>
           </div>
-        </section>
+        </StickyDeckLayer>
 
         {/* 08. JOIN A TEAM — SOLID SPLIT: LEFT BLUE / RIGHT RED */}
-        <section id="join" className={sectionFocusClass('join')}>
-          <div className="border-b border-white/10 bg-[#07080d] py-14 text-center px-6">
-            <p className="text-xs font-medium tracking-wide text-slate-400">
-              08. Membership Intake
-            </p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Which Team Will You Join Today?
-            </h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm text-slate-300">
-              Select your division below, sign in with GitHub, and submit your
-              application directly for review.
-            </p>
+        <div id="join" className="h-0 w-0" aria-hidden="true" />
+        <StickyDeckLayer
+          zIndex={17}
+          className="relative flex flex-col justify-between border-t border-white/15 bg-[#07080d]"
+        >
+          <div>
+            <div className="border-b border-white/10 bg-[#07080d] py-14 text-center px-6">
+              <p className="text-xs font-medium tracking-wide text-slate-400">
+                08. Membership Intake
+              </p>
+              <h2 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                Which Team Will You Join Today?
+              </h2>
+              <p className="mx-auto mt-3 max-w-xl text-sm text-slate-300">
+                Select your division below, sign in with GitHub, and submit your
+                application directly for review.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2">
+              {/* LEFT: TEAM BLUE — SOLID COLOR */}
+              <div className="flex flex-col justify-between bg-[#1D4ED8] px-8 py-20 text-white sm:px-14 lg:py-28">
+                <div className="max-w-md">
+                  <p className="text-xs font-medium tracking-wide text-blue-100">
+                    Left Division · Operations & Strategy
+                  </p>
+                  <h3 className="mt-3 text-4xl font-bold tracking-tight">
+                    Team Blue
+                  </h3>
+                  <p className="mt-4 text-base leading-relaxed text-blue-50">
+                    Operations, intelligence, research, technology strategy, and
+                    communications powering AERION’s organizational growth.
+                  </p>
+                </div>
+                <div className="mt-10">
+                  <button
+                    type="button"
+                    onClick={() => handleChooseTeam('BLUE')}
+                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-white px-7 py-3.5 text-sm font-bold tracking-wide text-[#1E3A8A] transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    <span>JOIN BLUE</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* RIGHT: TEAM RED — SOLID COLOR */}
+              <div className="flex flex-col justify-between bg-[#DC2626] px-8 py-20 text-white sm:px-14 lg:py-28">
+                <div className="max-w-md">
+                  <p className="text-xs font-medium tracking-wide text-red-100">
+                    Right Division · Engineering & Innovation
+                  </p>
+                  <h3 className="mt-3 text-4xl font-bold tracking-tight">
+                    Team Red
+                  </h3>
+                  <p className="mt-4 text-base leading-relaxed text-red-50">
+                    Software development, systems engineering, cybersecurity, and mesh
+                    network engineering building AERION’s core products.
+                  </p>
+                </div>
+                <div className="mt-10">
+                  <button
+                    type="button"
+                    onClick={() => handleChooseTeam('RED')}
+                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-white px-7 py-3.5 text-sm font-bold tracking-wide text-[#991B1B] transition-colors hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    <span>JOIN RED</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2">
-            {/* LEFT: TEAM BLUE — SOLID COLOR */}
-            <div className="flex flex-col justify-between bg-[#1D4ED8] px-8 py-20 text-white sm:px-14 lg:py-28">
-              <div className="max-w-md">
-                <p className="text-xs font-medium tracking-wide text-blue-100">
-                  Left Division · Operations & Strategy
-                </p>
-                <h3 className="mt-3 text-4xl font-bold tracking-tight">
-                  Team Blue
-                </h3>
-                <p className="mt-4 text-base leading-relaxed text-blue-50">
-                  Operations, intelligence, research, technology strategy, and
-                  communications powering AERION’s organizational growth.
-                </p>
+          <footer className="border-t border-white/10 bg-[#07080d] px-6 py-10">
+            <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 text-xs text-slate-400 xl:pl-16">
+              <div className="flex items-center gap-3">
+                <img
+                  src="/media/logo.png"
+                  alt="AERION Foundation"
+                  className="h-5 w-5 rounded-sm object-contain"
+                />
+                <span className="font-medium text-slate-200">
+                  AERION Foundation Uganda
+                </span>
+                <span>·</span>
+                <span>Since 2023</span>
               </div>
-              <div className="mt-10">
+              <div className="flex items-center gap-6">
                 <button
                   type="button"
-                  onClick={() => handleChooseTeam('BLUE')}
-                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-white px-7 py-3.5 text-sm font-bold tracking-wide text-[#1E3A8A] transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  onClick={() => handleSelectSection('vision')}
+                  className="hover:text-white"
                 >
-                  <span>JOIN BLUE</span>
-                  <ArrowRight className="h-4 w-4" />
+                  Vision
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSection('projects')}
+                  className="hover:text-white"
+                >
+                  Projects
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSection('onebeat')}
+                  className="hover:text-white"
+                >
+                  OneBeat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPortalOpen(true)}
+                  className="hover:text-white"
+                >
+                  Application Portal
                 </button>
               </div>
             </div>
-
-            {/* RIGHT: TEAM RED — SOLID COLOR */}
-            <div className="flex flex-col justify-between bg-[#DC2626] px-8 py-20 text-white sm:px-14 lg:py-28">
-              <div className="max-w-md">
-                <p className="text-xs font-medium tracking-wide text-red-100">
-                  Right Division · Engineering & Innovation
-                </p>
-                <h3 className="mt-3 text-4xl font-bold tracking-tight">
-                  Team Red
-                </h3>
-                <p className="mt-4 text-base leading-relaxed text-red-50">
-                  Software development, systems engineering, cybersecurity, and mesh
-                  network engineering building AERION’s core products.
-                </p>
-              </div>
-              <div className="mt-10">
-                <button
-                  type="button"
-                  onClick={() => handleChooseTeam('RED')}
-                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-white px-7 py-3.5 text-sm font-bold tracking-wide text-[#991B1B] transition-colors hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  <span>JOIN RED</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
+          </footer>
+        </StickyDeckLayer>
       </main>
-
-      <footer className="border-t border-white/10 bg-[#07080d] px-6 py-10">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 text-xs text-slate-400 xl:pl-16">
-          <div className="flex items-center gap-3">
-            <img
-              src="/media/logo.png"
-              alt="AERION Foundation"
-              className="h-5 w-5 rounded-sm object-contain"
-            />
-            <span className="font-medium text-slate-200">
-              AERION Foundation Uganda
-            </span>
-            <span>·</span>
-            <span>Since 2023</span>
-          </div>
-          <div className="flex items-center gap-6">
-            <a href="#vision" className="hover:text-white">
-              Vision
-            </a>
-            <a href="#projects" className="hover:text-white">
-              Projects
-            </a>
-            <a href="#onebeat" className="hover:text-white">
-              OneBeat
-            </a>
-            <button
-              type="button"
-              onClick={() => setPortalOpen(true)}
-              className="hover:text-white"
-            >
-              Application Portal
-            </button>
-          </div>
-        </div>
-      </footer>
 
       <ApplicationPortal
         isOpen={portalOpen}

@@ -3,16 +3,34 @@ interface TopNavProps {
     login: string;
     avatarUrl: string;
   } | null;
+  onNavigate: (id: string) => void;
   onSelectJoin: () => void;
   onOpenPortal: () => void;
 }
 
-export function TopNav({ githubUser, onSelectJoin, onOpenPortal }: TopNavProps) {
+const NAV_ITEMS = [
+  { id: 'what-we-do', label: 'What We Do' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'onebeat', label: 'OneBeat' },
+  { id: 'teams', label: 'Teams' },
+  { id: 'join', label: 'Join Us' },
+];
+
+export function TopNav({
+  githubUser,
+  onNavigate,
+  onSelectJoin,
+  onOpenPortal,
+}: TopNavProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#07080d]/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#07080d]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-3.5">
         <a
           href="#vision"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('vision');
+          }}
           className="flex items-center gap-3 whitespace-nowrap shrink-0 text-base font-bold tracking-tight text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-400"
         >
           <img
@@ -27,36 +45,19 @@ export function TopNav({ githubUser, onSelectJoin, onOpenPortal }: TopNavProps) 
           aria-label="Primary navigation"
           className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300"
         >
-          <a
-            href="#what-we-do"
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-          >
-            What We Do
-          </a>
-          <a
-            href="#projects"
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-          >
-            Projects
-          </a>
-          <a
-            href="#onebeat"
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-          >
-            OneBeat
-          </a>
-          <a
-            href="#teams"
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-          >
-            Teams
-          </a>
-          <a
-            href="#join"
-            className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-          >
-            Join Us
-          </a>
+          {NAV_ITEMS.map((item) => (
+            <a
+              key={item.id}
+              href={`#${item.id}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate(item.id);
+              }}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+            >
+              {item.label}
+            </a>
+          ))}
         </nav>
 
         <div className="shrink-0">

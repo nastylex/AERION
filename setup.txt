@@ -1,0 +1,125 @@
+This is the design scheme for the AERION HOMEPAGE
+we shall be using the design skill called "click-path reveal" when scrolling
+====================================================
+AERION Foundation UGANDA
+====================================================
+    We are making a company site for the AERION
+Foundation
+    SPECS
+    The site will feature the following
+
+## VISION
+        "TECHNOLOGY REIMAGINED"
+    SINCE
+        2023
+## MEMBERS
+        LAKER LESLIE JORDAN (MD)/(DEV)
+        MADOLO JEFFERSON (MD) (HEAD) (RychBIO TECH)
+        KIMULI JONATHAN (HR)(MD) (HEAD DESIGN TEAM) AERION TEAM BLUE/(DEV)
+        OTONO STEVEN (MD) AERION TEAM RED/(DEV)
+        LUKWAGO STANLEY (DEV) 
+        OKELLO MATTHEW EVENS (MD) (Interactive AR & Creative ARTS)
+        WANYANG TITUS CEASER (MD) (Finance & Audit Incharge Cooperate)
+        OYEERWOT MOSES (MD) (Infrastructual Developer & Forensic Retrace)
+        MESSIKU JOAN (MD) (Audio Design & FrameWORKS)
+
+## Projects CREATED
+        MACMAS (Media Access COntrol Messaging Address System) (MESSAGING PLATFORM via NODES/PEERS)
+        MACSAT LUCY PROTOCOL (MESSAGING PLATFORM via CUBESATS)
+        MACMAS ACADEMY (SCHOOL MANAGEMENT SYSTEMS)
+        AERION Intranet TELECOM (MESH CONNECTIVTY)
+        MYSPACE (VIDEO CONFERENCING)
+        TIMECASPULE (STORAGE SOCIAL MEDIA METRIc)
+        ZEROGRAVITY (STORAGE PLATFORM)
+        ONEBEAT (MUSIC PLATFORM)
+        BLACKBLADE (Workflow Orangizer)
+        3 POINTS (Power Management System)
+        AERION LABS (Development Centre)
+        VISION (Smart CCTV System)
+        AERION SENTINEL (Terminal Based Program)
+        MASTERCONTROL (AI)
+
+## WHAT WE DO???
+     We develop fully imaginative systems into the world
+     software, Web pages, Mobile applications, telecom Infrastructure
+     and world wide scale mesh applicative services in immeasurable amounts
+     changing the world,nation,district,homestead
+
+     LTE services offered improve latency in different aspects of life
+     such has offline communication via BSN's & different wireless network bands
+
+     We improve businesses through introduction of different ICT's and 
+     increase customer base. Through putting their needs first before anyone else
+
+## ONEBEAT DEVELOPERS 
+    AERION Foundation
+    KATUMBA DAXTON DESIRE
+    RychBIO TECH
+    KATUMBA MALCOM CHRISTIAN
+    MUSIITA EDWIN
+    LUKOMA JETHER EMMANUEL
+    BAGUMA RYAN
+    AINE JOHN WINSTON
+
+## HOW ONEBEAT WAS CREATED 
+    It was created when all of us ONEBEAT Devs during a night prep at Naalya SS sat down
+    in the shelter and the idea just came.
+
+## PEOPLE TO THANK
+        I wish to thank these people for there contributions to AERION Foundation through there 
+    wonderful content posted on Social Media Platform X ,great creator advice and Github Code assets
+        @kartiknarang01
+        @arpitneewaliya
+        @talhash_pov
+        @vorixflox
+        @ashuuu_soft
+        @AnxiousHolly
+        @Jabbar_Digital
+        @soild_troll
+        @devfrom_hyd
+        @tanujDE3180
+        @AbisaiFredrick
+        @a_shimanski
+        @UtkarshSolves
+        @itslordjesper
+        @Ritanshu347
+        @amarxo333
+        @Thomas692540601
+        @aakashbuildsAI
+        @MicrosoftLearn
+        @andriidrok1
+        @pysnippet
+        @Openroot
+
+## JOIN US 
+        AERION FOUNDATION FEATURES A DUAL-TEAM structure
+
+## AERION TEAM RED
+    |-FOCUS- DEVELOPMENT,ENGINEERING & INNOVATION
+        RESPONSIBLE FOR BUILDING AND IMPROVING AERION's PRODUCTS
+        AND TECHNICAL Infrastructure
+    |- FEATURE DEPARTMENTS
+        -SOFTWARE DEVELOPMENT
+        -SYSTEMS ENGINEERING
+        -CYBERSECURITY & DEFENSIVE SECURITY
+        -NETWORK ENGINEERING
+
+## AERION TEAM BLUE
+    |- FOCUS- OPERATIONS,INTELLIGENCE & STRATEGY
+        RESPONSIBLE FOR MANAGING AERION'S OPERATIONS,
+        RESEARCH, COORDINATION AND ORGANIZATIONAL GROWTH
+    |- FEATURE DEPARTMENTS
+        -TECHNICAL OPERATIONS
+        -INTELLIGENCE & RESEARCH
+        -TECHNOLOGY STRATEGY
+        -COMMUNICATIONS & PARTNERSHIPS
+
+## JOIN A TEAM 
+    |- WHICH TEAM WILL YOU JOIN TODAY??
+        "BOTH TEAMS SHOULD BE SHOWN SIDE BY SIDE IN THIS SECTION
+        WHEREBY THE USER SHOULD SELECT WHICH TEAM THEY WANT TO JOIN"
+        "RIGHT - TEAM RED", "LEFT - TEAM BLUE"
+        "SHOW BOTH TEAMS BACKGROUNDS IN THERE SIDE SAYING"
+        "JOIN RED"|"JOIN BLUE" 
+
+

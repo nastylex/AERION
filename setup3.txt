@@ -1,0 +1,34 @@
+When a vistor clicks JOIN TEAM RED or TEAM BLUE, The following happens
+    #TEAMS SELECTION
+        -Visitor clicks JOIN TEAM RED or JOIN TEAM BLUE.
+        -The Website remembers there SELECTION
+    #Github Authentication
+        -Visitor signs in using their Github account.
+        -Their Github Username is retrieved automatically
+    #Application submission
+        Visitor completes a short application form.
+        Their application is submitted for review.
+    #Github notification
+        A private issue is automatically created to the AERION ADMIN under the username https://github.com/nastylex
+        The issue contains
+            Applicants Github username
+            Selected TEAM
+            Application details
+            application status: PENDING
+        I recive a Github notification
+    #My approval
+        I open the Github Issue and comment
+            /approve to accept
+            /reject to decline
+    #Automatic invitation
+        if approved:
+            Team RED applicants receive an invitation to the RED Github organization.
+            Team BLUE applicants receive an inviation to the BLUE Github organization
+        The application is marked as APPROVED 
+        If rejected, The application is marked REJECTED.
+
+    #The Entire experience
+            WEBSITE--->CHOOSE TEAM--->Github Login--->APPLY--->My Github Notification--->APPROVE/REJECT---->AUTOMATIC ORGANIZATION INVITATION 
+
+
+ONE APPLICATION SYSTEM. TWO GITHUB ORGANIZATIONS. ONE APPROVAL POINT (ME)

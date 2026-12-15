@@ -1,0 +1,22 @@
+This is the design scheme for the AERION HOMEPAGE
+we shall be using the design skill called "click-path reveal" when scrolling
+
+Follow this file structure 
+START FROM THIS 
+
+AERION Foundation SHOWING the LOGO (logo.png)
+    |-VISION                             
+    |-WHAT WE DO???                      ---------------|        
+    |-MEMBERS                                           |                                         
+    |-Projects CREATED                                  |                       
+    |-Highlight Project                                 |              
+        |-ONEBEAT (MUSIC PLATFORM)                      |   -------| THERE IS A FOLDER CALLED backs for backrounds adjust the lighting in those pictures to use HYPERBLOOM with high saturation and selective blur on the object also make it desktop and mobile ready.                    
+        |-ONEBEAT DEVELOPERS                            |                
+        |-HOW ONEBEAT WAS CREATED                       |                   
+    |-PEOPLE TO THANK                                   |                           
+    |-JOIN US                            ---------------|                   
+    |-AERION TEAM RED                    ------------------| use red live particle movements here              
+    |-AERION TEAM BLUE                   ------------------| use blue live particle movements here                  
+    |-JOIN A TEAM   ---------------------------REFAR TO setup.txt use solid colours here                                        
+
+

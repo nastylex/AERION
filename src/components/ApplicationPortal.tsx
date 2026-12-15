@@ -62,6 +62,17 @@ interface ApplicationPortalProps {
   onAuthUpdated: () => Promise<void>;
 }
 
+async function readApiJson<T>(response: Response): Promise<T> {
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    throw new Error(
+      `The server returned an unexpected response (HTTP ${response.status}). Please try again later.`,
+    );
+  }
+}
+
 export function ApplicationPortal({
   isOpen,
   selectedTeam,
@@ -191,7 +202,7 @@ export function ApplicationPortal({
     setConnecting(true);
     try {
       const response = await fetch('/api/auth/url', { credentials: 'include' });
-      const data = (await response.json()) as { url?: string; error?: string };
+      const data = await readApiJson<{ url?: string; error?: string }>(response);
       if (!response.ok || !data.url) {
         throw new Error(data.error || 'Unable to start GitHub OAuth flow.');
       }
@@ -246,10 +257,10 @@ export function ApplicationPortal({
           motivation,
         }),
       });
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         application?: TeamApplicationItem;
         error?: string;
-      };
+      }>(res);
       if (!res.ok || !data.application) {
         throw new Error(data.error || 'Failed to submit application.');
       }

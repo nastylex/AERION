@@ -43,6 +43,20 @@ export function getAdminUsername(): string {
   return (process.env['GITHUB_ADMIN_USERNAME'] || DEFAULT_ADMIN_USERNAME).toLowerCase();
 }
 
+export function resolveAdminRepo(): { owner: string; repoName: string; fullRepo: string } | null {
+  const raw = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO)
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  if (!raw) return null;
+  if (!raw.includes('/')) {
+    const owner = getAdminUsername();
+    return { owner, repoName: raw, fullRepo: `${owner}/${raw}` };
+  }
+  const [owner, repoName] = raw.split('/');
+  if (!owner || !repoName) return null;
+  return { owner, repoName, fullRepo: `${owner}/${repoName}` };
+}
+
 export function getTargetOrgForTeam(team: TeamChoice): string | null {
   const raw =
     team === 'RED'
@@ -173,10 +187,10 @@ export async function syncApplicationsFromGitHubIssues(force = false): Promise<v
     return;
   }
 
-  const repo = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO).trim();
-  if (!repo.includes('/')) return;
+  const resolved = resolveAdminRepo();
+  if (!resolved) return;
 
-  const [owner, repoName] = repo.split('/');
+  const { owner, repoName } = resolved;
   const token = await getRepoInstallationToken(owner, repoName);
   if (!token) return;
 
@@ -203,12 +217,12 @@ export async function syncApplicationsFromGitHubIssues(force = false): Promise<v
 export async function createGitHubIssueForApplication(
   appRecord: TeamApplication,
 ): Promise<{ issueNumber: number; issueUrl: string } | null> {
-  const repo = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO).trim();
-  if (!repo.includes('/')) {
+  const resolved = resolveAdminRepo();
+  if (!resolved) {
     return null;
   }
 
-  const [owner, repoName] = repo.split('/');
+  const { owner, repoName } = resolved;
   const token = await getRepoInstallationToken(owner, repoName);
   if (!token) {
     return null;
@@ -300,10 +314,10 @@ async function syncIssueDecisionLabels(
   team: TeamChoice,
   newStatus: ApplicationStatus,
 ): Promise<void> {
-  const repo = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO).trim();
-  if (!repo.includes('/')) return;
+  const resolved = resolveAdminRepo();
+  if (!resolved) return;
 
-  const [owner, repoName] = repo.split('/');
+  const { owner, repoName } = resolved;
   const token = await getRepoInstallationToken(owner, repoName);
   if (!token) return;
 
@@ -329,10 +343,10 @@ export async function postGitHubDecisionComment(
   orgInvited: boolean,
   orgName: string | null,
 ): Promise<void> {
-  const repo = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO).trim();
-  if (!repo.includes('/')) return;
+  const resolved = resolveAdminRepo();
+  if (!resolved) return;
 
-  const [owner, repoName] = repo.split('/');
+  const { owner, repoName } = resolved;
   const token = await getRepoInstallationToken(owner, repoName);
   if (!token) return;
 
@@ -361,12 +375,12 @@ export async function postGitHubDecisionComment(
 export async function checkGitHubIssueCommentsForDecision(
   appRecord: TeamApplication,
 ): Promise<TeamApplication> {
-  const repo = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO).trim();
-  if (!repo.includes('/') || !appRecord.issueNumber) {
+  const resolved = resolveAdminRepo();
+  if (!resolved || !appRecord.issueNumber) {
     return appRecord;
   }
 
-  const [owner, repoName] = repo.split('/');
+  const { owner, repoName } = resolved;
   const token = await getRepoInstallationToken(owner, repoName);
   if (!token) {
     return appRecord;

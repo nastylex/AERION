@@ -23,6 +23,7 @@ import {
   getAllApplications,
   getApplicationById,
   getApplicationsByUser,
+  resolveAdminRepo,
   type TeamChoice,
 } from './applicationStore.ts';
 import {
@@ -223,7 +224,7 @@ app.get('/api/auth/status', async (req, res) => {
     isAdmin: session
       ? session.user.login.toLowerCase() === getAdminUsername()
       : false,
-    adminRepo: process.env['GITHUB_ADMIN_REPO'] || 'nastylex/AERION',
+    adminRepo: resolveAdminRepo()?.fullRepo || 'nastylex/AERION',
     issueAutomationEnabled: isGitHubAppConfigured(),
     redirectUri: getRedirectUri(req, '/auth/callback'),
     clientIdPrefix: clientId ? `${clientId.slice(0, 8)}...` : null,

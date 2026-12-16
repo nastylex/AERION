@@ -18,21 +18,29 @@ export function StickyDeckLayer({
     const el = layerRef.current;
     if (!el) return;
 
+    let rafId = 0;
     const updateTop = () => {
-      const headerHeight = window.innerWidth < 1280 ? 98 : 57;
-      const vh = window.innerHeight;
-      const height = el.getBoundingClientRect().height;
-      const nextTop = Math.min(headerHeight, vh - height);
-      setStickyTop(Math.round(nextTop));
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        const headerHeight = window.innerWidth < 1280 ? 98 : 57;
+        const vh = window.innerHeight;
+        const height = el.getBoundingClientRect().height;
+        const nextTop = Math.round(Math.min(headerHeight, vh - height));
+        setStickyTop((prev) => (Math.abs(prev - nextTop) >= 2 ? nextTop : prev));
+      });
     };
 
     updateTop();
-    const observer = new ResizeObserver(updateTop);
-    observer.observe(el);
-    window.addEventListener('resize', updateTop);
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateTop)
+        : null;
+    observer?.observe(el);
+    window.addEventListener('resize', updateTop, { passive: true });
 
     return () => {
-      observer.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
       window.removeEventListener('resize', updateTop);
     };
   }, []);

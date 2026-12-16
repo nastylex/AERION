@@ -32,19 +32,29 @@ const INITIAL_AUTH: GitHubAuthStatus = {
 
 type ProjectFilter = 'All' | AerionProject['category'];
 
-export function App() {
-  const [activeSection, setActiveSection] = useState<string>('vision');
-  const [visitedSections, setVisitedSections] = useState<string[]>(['vision']);
-  const [projectFilter, setProjectFilter] = useState<ProjectFilter>('All');
-  const [selectedTeam, setSelectedTeam] = useState<'RED' | 'BLUE'>(() => {
+function readSavedTeam(): 'RED' | 'BLUE' {
+  try {
     const param = new URLSearchParams(window.location.search).get('join');
     if (param === 'RED' || param === 'BLUE') return param;
     const saved = window.localStorage.getItem('aerion_selected_team');
     return saved === 'RED' ? 'RED' : 'BLUE';
-  });
+  } catch {
+    return 'BLUE';
+  }
+}
+
+export function App() {
+  const [activeSection, setActiveSection] = useState<string>('vision');
+  const [visitedSections, setVisitedSections] = useState<string[]>(['vision']);
+  const [projectFilter, setProjectFilter] = useState<ProjectFilter>('All');
+  const [selectedTeam, setSelectedTeam] = useState<'RED' | 'BLUE'>(readSavedTeam);
   const [portalOpen, setPortalOpen] = useState(() => {
-    const param = new URLSearchParams(window.location.search).get('join');
-    return param === 'RED' || param === 'BLUE';
+    try {
+      const param = new URLSearchParams(window.location.search).get('join');
+      return param === 'RED' || param === 'BLUE';
+    } catch {
+      return false;
+    }
   });
   const [authStatus, setAuthStatus] = useState<GitHubAuthStatus>(INITIAL_AUTH);
 
@@ -61,6 +71,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        window.location.pathname === '/' &&
+        params.has('code') &&
+        params.has('state')
+      ) {
+        window.location.replace(`/auth/callback${window.location.search}`);
+        return;
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
     refreshAuthStatus();
   }, [refreshAuthStatus]);
 
@@ -116,7 +139,11 @@ export function App() {
 
   const handleChooseTeam = (team: 'RED' | 'BLUE') => {
     setSelectedTeam(team);
-    window.localStorage.setItem('aerion_selected_team', team);
+    try {
+      window.localStorage.setItem('aerion_selected_team', team);
+    } catch {
+      // Ignore storage restrictions
+    }
     setPortalOpen(true);
   };
 
@@ -175,6 +202,7 @@ export function App() {
             imageSrc="/media/back-flight.jpeg"
             alt="AERION atmospheric supersonic horizon"
             objectPosition="center 35%"
+            priority
           />
 
           <div className="relative z-10 mx-auto w-full max-w-5xl px-6 py-24 xl:pl-24">
@@ -251,7 +279,7 @@ export function App() {
               {WHAT_WE_DO_ITEMS.map((item) => (
                 <div
                   key={item.number}
-                  className="rounded-lg border border-white/15 bg-[#090b12]/80 p-6 backdrop-blur-md"
+                  className="rounded-lg border border-white/15 bg-[#090b12]/90 p-6"
                 >
                   <p className="font-mono text-xs text-blue-300 tabular-nums">
                     {item.number}
@@ -299,7 +327,7 @@ export function App() {
               {AERION_MEMBERS.map((member) => (
                 <div
                   key={member.name}
-                  className="rounded-lg border border-white/15 bg-[#090b12]/82 p-5 backdrop-blur-md"
+                  className="rounded-lg border border-white/15 bg-[#090b12]/90 p-5"
                 >
                   <h3 className="text-base font-semibold text-white">
                     {member.name}
@@ -342,7 +370,7 @@ export function App() {
               <div
                 role="tablist"
                 aria-label="Filter projects by category"
-                className="flex flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-[#090b12]/85 p-1 backdrop-blur-md"
+                className="flex flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-[#090b12]/92 p-1"
               >
                 {(
                   [
@@ -374,10 +402,10 @@ export function App() {
               {filteredProjects.map((project) => (
                 <div
                   key={project.name}
-                  className={`rounded-lg border p-5 backdrop-blur-md ${
+                  className={`rounded-lg border p-5 ${
                     project.highlight
-                      ? 'border-blue-400/50 bg-[#0d1324]/88'
-                      : 'border-white/15 bg-[#090b12]/82'
+                      ? 'border-blue-400/50 bg-[#0d1324]/94'
+                      : 'border-white/15 bg-[#090b12]/90'
                   }`}
                 >
                   <div className="text-xs text-slate-400">
@@ -409,7 +437,7 @@ export function App() {
           />
 
           <div className="relative z-10 mx-auto w-full max-w-5xl px-6 xl:pl-24">
-            <div className="rounded-lg border border-white/15 bg-[#090b12]/85 p-8 sm:p-10 backdrop-blur-md">
+            <div className="rounded-lg border border-white/15 bg-[#090b12]/92 p-8 sm:p-10">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
                 <div>
                   <p className="text-xs font-medium tracking-wide text-blue-300">
@@ -491,7 +519,7 @@ export function App() {
                   href={`https://x.com/${handle}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="group flex items-center justify-between gap-2 rounded-md border border-white/15 bg-[#090b12]/80 px-3.5 py-2.5 text-xs font-mono text-slate-200 backdrop-blur-md transition-colors hover:border-white/35 hover:bg-white/10 hover:text-white"
+                  className="group flex items-center justify-between gap-2 rounded-md border border-white/15 bg-[#090b12]/90 px-3.5 py-2.5 text-xs font-mono text-slate-200 transition-colors hover:border-white/35 hover:bg-white/10 hover:text-white"
                 >
                   <span className="truncate">@{handle}</span>
                   <ExternalLink className="h-3 w-3 shrink-0 text-slate-500 transition-colors group-hover:text-white" />
@@ -715,7 +743,11 @@ export function App() {
         authStatus={authStatus}
         onSelectTeam={(team) => {
           setSelectedTeam(team);
-          window.localStorage.setItem('aerion_selected_team', team);
+          try {
+            window.localStorage.setItem('aerion_selected_team', team);
+          } catch {
+            // Ignore storage restrictions
+          }
         }}
         onClose={() => setPortalOpen(false)}
         onAuthUpdated={refreshAuthStatus}

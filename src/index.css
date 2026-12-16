@@ -20,22 +20,7 @@
 }
 
 .hyperbloom-base {
-  filter: saturate(1.7) contrast(1.12) brightness(0.86);
-  transform: scale(1.03);
-}
-
-.hyperbloom-glow {
-  filter: saturate(2.15) contrast(1.2) blur(26px);
-  mix-blend-mode: screen;
-  opacity: 0.52;
-  transform: scale(1.08);
-}
-
-.selective-edge-blur {
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  mask-image: radial-gradient(circle at 50% 45%, transparent 18%, rgba(0, 0, 0, 0.72) 58%, black 100%);
-  -webkit-mask-image: radial-gradient(circle at 50% 45%, transparent 18%, rgba(0, 0, 0, 0.72) 58%, black 100%);
+  filter: saturate(1.6) contrast(1.1) brightness(0.84);
 }
 
 .click-path-section {

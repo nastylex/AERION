@@ -185,6 +185,10 @@ export function isAllowedRequestOrigin(req: Request): boolean {
 }
 
 export function getRedirectUri(req?: Request, callbackPath = '/auth/callback'): string {
+  const explicit = cleanEnv('GITHUB_REDIRECT_URI');
+  if (explicit) {
+    return explicit;
+  }
   return `${getAppUrl(req)}${callbackPath}`;
 }
 
@@ -399,12 +403,17 @@ export function renderOAuthCallbackHtml(
     <style>
       body { background: #07080d; color: #f8fafc; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
       p { font-size: 14px; letter-spacing: 0.01em; color: #cbd5e1; max-width: 420px; line-height: 1.5; margin: 0; }
-      button { background: #ffffff; color: #090b12; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .actions { display: flex; gap: 10px; align-items: center; }
+      button, a.btn { background: #ffffff; color: #090b12; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+      a.btn-secondary { background: rgba(255,255,255,0.1); color: #f8fafc; border: 1px solid rgba(255,255,255,0.2); }
     </style>
   </head>
   <body>
     <p>${safeStatusText}</p>
-    <button type="button" onclick="window.close()">Close Window</button>
+    <div class="actions">
+      <button type="button" onclick="window.close()">Close Window</button>
+      <a class="btn btn-secondary" href="/">Return to Portal</a>
+    </div>
     <script>
       (function () {
         var msg = ${safeJson};

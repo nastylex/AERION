@@ -22,9 +22,10 @@ export function ParticleField({ variant }: ParticleFieldProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const prefersReducedMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const rgb = variant === 'red' ? '239, 68, 68' : '59, 130, 246';
     const highlightRgb = variant === 'red' ? '252, 165, 165' : '147, 197, 253';
@@ -32,12 +33,15 @@ export function ParticleField({ variant }: ParticleFieldProps) {
     let width = 0;
     let height = 0;
     let rafId = 0;
+    let isVisible = true;
+    let disposed = false;
     const pointer = { x: -1000, y: -1000 };
     const particles: Particle[] = [];
 
     const seedParticles = () => {
       particles.length = 0;
-      const count = Math.min(48, Math.max(20, Math.floor((width * height) / 14000)));
+      if (width <= 0 || height <= 0) return;
+      const count = Math.min(36, Math.max(16, Math.floor((width * height) / 16000)));
       for (let i = 0; i < count; i++) {
         particles.push({
           x: Math.random() * width,
@@ -54,7 +58,13 @@ export function ParticleField({ variant }: ParticleFieldProps) {
       const parent = canvas.parentElement;
       if (!parent) return;
       const rect = parent.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (
+        Math.abs(rect.width - width) < 2 &&
+        Math.abs(rect.height - height) < 2
+      ) {
+        return;
+      }
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       width = rect.width;
       height = rect.height;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -63,24 +73,8 @@ export function ParticleField({ variant }: ParticleFieldProps) {
       seedParticles();
     };
 
-    resize();
-    const observer = new ResizeObserver(resize);
-    if (canvas.parentElement) observer.observe(canvas.parentElement);
-
-    const onPointerMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      pointer.x = e.clientX - rect.left;
-      pointer.y = e.clientY - rect.top;
-    };
-    const onPointerLeave = () => {
-      pointer.x = -1000;
-      pointer.y = -1000;
-    };
-
-    canvas.parentElement?.addEventListener('pointermove', onPointerMove);
-    canvas.parentElement?.addEventListener('pointerleave', onPointerLeave);
-
     const drawFrame = () => {
+      if (disposed) return;
       ctx.clearRect(0, 0, width, height);
 
       for (let i = 0; i < particles.length; i++) {
@@ -125,18 +119,78 @@ export function ParticleField({ variant }: ParticleFieldProps) {
         ctx.fill();
       }
 
-      if (!prefersReducedMotion) {
+      if (!prefersReducedMotion && isVisible && !document.hidden) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const startLoop = () => {
+      if (!rafId && !prefersReducedMotion && isVisible && !document.hidden) {
         rafId = window.requestAnimationFrame(drawFrame);
       }
     };
 
+    resize();
     drawFrame();
 
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    if (resizeObserver && canvas.parentElement) {
+      resizeObserver.observe(canvas.parentElement);
+    }
+
+    const intersectionObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const visible = entries.some((entry) => entry.isIntersecting);
+              isVisible = visible;
+              if (visible) {
+                startLoop();
+              } else if (rafId) {
+                window.cancelAnimationFrame(rafId);
+                rafId = 0;
+              }
+            },
+            { threshold: 0.01 },
+          )
+        : null;
+    intersectionObserver?.observe(canvas);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && isVisible) {
+        startLoop();
+      } else if (document.hidden && rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const onPointerMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = e.clientX - rect.left;
+      pointer.y = e.clientY - rect.top;
+    };
+    const onPointerLeave = () => {
+      pointer.x = -1000;
+      pointer.y = -1000;
+    };
+
+    const parentEl = canvas.parentElement;
+    parentEl?.addEventListener('pointermove', onPointerMove);
+    parentEl?.addEventListener('pointerleave', onPointerLeave);
+
     return () => {
-      window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-      canvas.parentElement?.removeEventListener('pointermove', onPointerMove);
-      canvas.parentElement?.removeEventListener('pointerleave', onPointerLeave);
+      disposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      parentEl?.removeEventListener('pointermove', onPointerMove);
+      parentEl?.removeEventListener('pointerleave', onPointerLeave);
     };
   }, [variant]);
 

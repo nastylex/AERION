@@ -58,7 +58,7 @@ const STATE_COOKIE_BASE = {
   httpOnly: true,
   secure: true,
   sameSite: 'none' as const,
-  path: '/auth/callback',
+  path: '/',
 };
 
 function getCleanEnv(name: string): string {
@@ -103,49 +103,70 @@ app.get('/api/auth/url', (req, res) => {
   res.json({ url: `${GITHUB_AUTHORIZE_URL}?${params.toString()}` });
 });
 
-app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
-  const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
-  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
-  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
-  const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+app.get(
+  ['/auth/callback', '/auth/callback/', '/api/auth/callback', '/api/auth/callback/'],
+  async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const errorDescription =
+      typeof req.query['error_description'] === 'string'
+        ? req.query['error_description']
+        : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const setupAction =
+      typeof req.query['setup_action'] === 'string' ? req.query['setup_action'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
 
-  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
+    res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
 
-  if (error || !code) {
-    res
-      .status(400)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, error || 'Missing GitHub authorization code'));
-    return;
-  }
+    if (setupAction && !code && !error) {
+      res.redirect('/');
+      return;
+    }
 
-  const stateCheck = consumeOAuthState(state, stateNonce);
-  if (!stateCheck.ok) {
-    res
-      .status(400)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, stateCheck.reason));
-    return;
-  }
+    if (error || !code) {
+      const msg = error
+        ? errorDescription || error
+        : !state
+          ? 'Open the AERION portal and click "Sign in with GitHub" instead of visiting /auth/callback directly.'
+          : 'Missing GitHub authorization code';
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, msg));
+      return;
+    }
 
-  try {
-    const clientId = getCleanEnv('GITHUB_CLIENT_ID');
-    const clientSecret = getCleanEnv('GITHUB_CLIENT_SECRET');
+    const stateCheck = consumeOAuthState(state, stateNonce);
+    if (!stateCheck.ok) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, stateCheck.reason));
+      return;
+    }
 
-    const tokenResp = await fetch(GITHUB_TOKEN_URL, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'AERION-Foundation-Portal',
-      },
-      body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret,
-        code,
-        redirect_uri: getRedirectUri(req, '/auth/callback'),
-      }),
-    });
+    try {
+      const clientId = getCleanEnv('GITHUB_CLIENT_ID');
+      const clientSecret = getCleanEnv('GITHUB_CLIENT_SECRET');
+      const callbackPath = req.path.startsWith('/api/auth/callback')
+        ? '/api/auth/callback'
+        : '/auth/callback';
+
+      const tokenResp = await fetch(GITHUB_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'AERION-Foundation-Portal',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: getRedirectUri(req, callbackPath),
+        }),
+      });
 
     const rawTokenText = await tokenResp.text();
     let tokenData: {

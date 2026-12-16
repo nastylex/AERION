@@ -11,11 +11,17 @@ export interface GitHubUserProfile {
   name: string | null;
   avatarUrl: string;
   profileUrl: string;
+  bio?: string | null;
+  publicRepos?: number | null;
+  followers?: number | null;
 }
+
+export type SessionAuthMethod = 'oauth' | 'public_lookup';
 
 interface SessionEntry {
   sid: string;
   accessToken: string;
+  authMethod: SessionAuthMethod;
   user: GitHubUserProfile;
   expiresAt: number;
 }
@@ -29,6 +35,7 @@ interface SignedStatePayload {
 interface EncryptedSessionPayload {
   sid: string;
   accessToken: string;
+  authMethod?: SessionAuthMethod;
   user: GitHubUserProfile;
   exp: number;
 }
@@ -309,11 +316,13 @@ export function consumeOAuthState(
 export function createSessionToken(
   accessToken: string,
   user: GitHubUserProfile,
+  authMethod: SessionAuthMethod = 'oauth',
 ): string {
   const sid = crypto.randomBytes(16).toString('hex');
   const payload: EncryptedSessionPayload = {
     sid,
     accessToken,
+    authMethod,
     user,
     exp: Date.now() + SESSION_TTL_MS,
   };
@@ -367,6 +376,7 @@ export function getSession(cookieValue: string | undefined): SessionEntry | null
     return {
       sid: payload.sid,
       accessToken: payload.accessToken,
+      authMethod: payload.authMethod === 'public_lookup' ? 'public_lookup' : 'oauth',
       user: payload.user,
       expiresAt: payload.exp,
     };

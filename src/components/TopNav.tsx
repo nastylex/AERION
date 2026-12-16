@@ -1,71 +1,112 @@
+export type DashboardTab =
+  | 'overview'
+  | 'what-we-do'
+  | 'projects'
+  | 'members'
+  | 'onebeat'
+  | 'teams';
+
 interface TopNavProps {
+  visible: boolean;
   githubUser: {
     login: string;
     avatarUrl: string;
   } | null;
-  onNavigate: (id: string) => void;
-  onSelectJoin: () => void;
+  onJumpToBeat: (beat: 'vision' | 'platform' | 'solution' | 'dashboard', tab?: DashboardTab) => void;
   onOpenPortal: () => void;
 }
 
-const NAV_ITEMS = [
-  { id: 'what-we-do', label: 'What We Do' },
-  { id: 'projects', label: 'Projects' },
-  { id: 'onebeat', label: 'OneBeat' },
-  { id: 'teams', label: 'Teams' },
-  { id: 'join', label: 'Join Us' },
+const NAV_LINKS: Array<{
+  label: string;
+  beat: 'platform' | 'solution' | 'dashboard';
+  tab?: DashboardTab;
+}> = [
+  { label: 'WHAT WE DO', beat: 'platform', tab: 'what-we-do' },
+  { label: 'PROJECTS', beat: 'dashboard', tab: 'projects' },
+  { label: 'ONEBEAT', beat: 'dashboard', tab: 'onebeat' },
+  { label: 'TEAMS', beat: 'dashboard', tab: 'teams' },
 ];
 
 export function TopNav({
+  visible,
   githubUser,
-  onNavigate,
-  onSelectJoin,
+  onJumpToBeat,
   onOpenPortal,
 }: TopNavProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#07080d]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-3.5">
+    <header
+      style={{
+        height: 'calc(92 * var(--u))',
+        opacity: visible ? 1 : 0,
+        transition: 'opacity 180ms ease-out',
+      }}
+      className="fixed inset-x-0 top-0 z-30 flex items-center pointer-events-none"
+    >
+      <div
+        className="relative flex w-full items-center justify-between px-[calc(22*var(--u))] sm:px-[calc(71*var(--u))]"
+      >
+        {/* Left: Three slanted gold bars + AERION brand name */}
         <a
-          href="#vision"
+          href="#top"
           onClick={(e) => {
             e.preventDefault();
-            onNavigate('vision');
+            onJumpToBeat('vision');
           }}
-          className="flex items-center gap-3 whitespace-nowrap shrink-0 text-base font-bold tracking-tight text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-400"
+          className="pointer-events-auto flex items-center gap-[calc(11*var(--u))] whitespace-nowrap shrink-0 text-[#f5f4f7] transition-opacity duration-200 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7bd64]"
         >
-          <img
-            src="/media/logo.png"
-            alt="AERION mark"
-            className="h-7 w-7 rounded-sm object-contain"
-          />
-          <span>AERION</span>
+          <svg
+            viewBox="0 0 28 22"
+            className="h-[calc(20*var(--u))] w-[calc(26*var(--u))] shrink-0"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="aerionGoldBars" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#f4d898" />
+                <stop offset="100%" stopColor="#c8913f" />
+              </linearGradient>
+            </defs>
+            <polygon points="5,20 10,2 14,2 9,20" fill="url(#aerionGoldBars)" />
+            <polygon points="12,20 17,2 21,2 16,20" fill="url(#aerionGoldBars)" />
+            <polygon points="19,20 24,2 28,2 23,20" fill="url(#aerionGoldBars)" />
+          </svg>
+          <span
+            style={{ fontSize: 'calc(18 * var(--u))' }}
+            className="font-medium tracking-[-0.02em] text-[#f5f4f7]"
+          >
+            AERION
+          </span>
         </a>
 
+        {/* Middle links starting at x = 615u on desktop (hidden on portrait / <= 820px) */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300"
+          style={{ left: 'calc(615 * var(--u))' }}
+          className="pointer-events-auto hidden min-[821px]:flex absolute items-center gap-[calc(32*var(--u))]"
         >
-          {NAV_ITEMS.map((item) => (
-            <a
-              key={item.id}
-              href={`#${item.id}`}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate(item.id);
-              }}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+          {NAV_LINKS.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => onJumpToBeat(item.beat, item.tab)}
+              style={{ fontSize: 'calc(12 * var(--u))' }}
+              className="whitespace-nowrap shrink-0 font-semibold uppercase tracking-[0.09em] text-[#f5f4f7]/80 transition-colors duration-200 hover:text-[#f7e6c4] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7bd64]"
             >
               {item.label}
-            </a>
+            </button>
           ))}
         </nav>
 
-        <div className="shrink-0">
+        {/* Right: Dark pill button */}
+        <div className="pointer-events-auto shrink-0">
           {githubUser ? (
             <button
               type="button"
               onClick={onOpenPortal}
-              className="flex items-center gap-2 whitespace-nowrap shrink-0 rounded-md border border-white/20 bg-white/10 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+              style={{
+                backgroundColor: 'rgba(40, 36, 32, 0.82)',
+                fontSize: 'calc(12 * var(--u))',
+              }}
+              className="flex items-center gap-2 whitespace-nowrap shrink-0 rounded-full border border-[#e7bd64]/35 px-[calc(18*var(--u))] py-[calc(10*var(--u))] font-semibold uppercase tracking-[0.09em] text-[#f7e6c4] transition-colors duration-200 hover:border-[#f7e6c4]/65 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7bd64]"
             >
               <img
                 src={githubUser.avatarUrl}
@@ -78,10 +119,14 @@ export function TopNav({
           ) : (
             <button
               type="button"
-              onClick={onSelectJoin}
-              className="whitespace-nowrap shrink-0 rounded-md bg-white px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              onClick={onOpenPortal}
+              style={{
+                backgroundColor: 'rgba(40, 36, 32, 0.82)',
+                fontSize: 'calc(12 * var(--u))',
+              }}
+              className="whitespace-nowrap shrink-0 rounded-full border border-[#f5f4f7]/12 px-[calc(22*var(--u))] py-[calc(11*var(--u))] font-semibold uppercase tracking-[0.09em] text-[#f5f4f7] transition-colors duration-200 hover:border-[#e7bd64]/50 hover:text-[#f7e6c4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7bd64]"
             >
-              Join a Team
+              JOIN A TEAM
             </button>
           )}
         </div>

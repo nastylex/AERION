@@ -31,6 +31,12 @@ import {
   isGitHubAppConfigured,
   verifyAllGitHubSecrets,
 } from './githubAppAuth.ts';
+import {
+  fetchPublicGitHubUser,
+  isValidGitHubUsername,
+  normalizeGitHubUsername,
+  searchPublicGitHubUsers,
+} from './githubPublicFetcher.ts';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -74,6 +80,98 @@ function getCleanEnv(name: string): string {
 }
 
 app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/github/search', async (req, res) => {
+  const rawQuery = typeof req.query['q'] === 'string' ? req.query['q'] : '';
+  const query = rawQuery.trim();
+  if (!query) {
+    res.json({ users: [], rateLimited: false });
+    return;
+  }
+
+  const { users, rateLimited } = await searchPublicGitHubUsers(query);
+  if (rateLimited && users.length === 0) {
+    res.status(429).json({
+      users: [],
+      rateLimited: true,
+      error: 'GitHub public search rate limit reached on server.',
+    });
+    return;
+  }
+
+  res.json({ users, rateLimited });
+});
+
+app.get('/api/github/user/:username', async (req, res) => {
+  const normalized = normalizeGitHubUsername(req.params.username || '');
+  if (!isValidGitHubUsername(normalized)) {
+    res.status(400).json({ error: 'Invalid GitHub username format.' });
+    return;
+  }
+
+  const { user, rateLimited } = await fetchPublicGitHubUser(normalized);
+  if (rateLimited && !user) {
+    res.status(429).json({
+      rateLimited: true,
+      error: 'GitHub public API rate limit reached on server.',
+    });
+    return;
+  }
+  if (!user) {
+    res.status(404).json({ error: `GitHub user @${normalized} was not found.` });
+    return;
+  }
+
+  res.json({ user });
+});
+
+app.post('/api/profile/select', async (req, res) => {
+  if (!isAllowedRequestOrigin(req)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+
+  const rawUsername =
+    typeof req.body?.username === 'string' ? req.body.username : '';
+  const normalized = normalizeGitHubUsername(rawUsername);
+  if (!isValidGitHubUsername(normalized)) {
+    res.status(400).json({ error: 'Please enter a valid GitHub username.' });
+    return;
+  }
+
+  const { user, rateLimited } = await fetchPublicGitHubUser(normalized);
+  if (!user && !rateLimited) {
+    res.status(404).json({ error: `GitHub user @${normalized} was not found.` });
+    return;
+  }
+
+  const profile: GitHubUserProfile = user ?? {
+    id: 0,
+    login: normalized,
+    name: null,
+    avatarUrl: `https://github.com/${encodeURIComponent(normalized)}.png`,
+    profileUrl: `https://github.com/${encodeURIComponent(normalized)}`,
+  };
+
+  const sessionToken = createSessionToken('', profile, 'public_lookup');
+  res.cookie(SESSION_COOKIE_NAME, sessionToken, {
+    ...BASE_COOKIE_OPTIONS,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+
+  res.json({ user: profile });
+});
+
+app.post('/api/profile/clear', (req, res) => {
+  if (!isAllowedRequestOrigin(req)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sessionCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  deleteSession(sessionCookie);
+  res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
   res.json({ ok: true });
 });
 
@@ -245,10 +343,12 @@ app.get('/api/auth/status', async (req, res) => {
   res.json({
     connected: Boolean(session),
     configured,
+    authMethod: session?.authMethod ?? null,
     user: session?.user ?? null,
-    isAdmin: session
-      ? session.user.login.toLowerCase() === getAdminUsername()
-      : false,
+    isAdmin:
+      session && session.authMethod === 'oauth'
+        ? session.user.login.toLowerCase() === getAdminUsername()
+        : false,
     adminRepo: adminRepo?.fullRepo || 'nastylex/AERION',
     issueAutomationEnabled: isGitHubAppConfigured(),
     redirectUri: getRedirectUri(req, '/auth/callback'),
@@ -281,10 +381,6 @@ app.post('/api/applications', async (req, res) => {
 
   const sessionCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const session = getSession(sessionCookie);
-  if (!session) {
-    res.status(401).json({ error: 'Please sign in with GitHub before submitting an application.' });
-    return;
-  }
 
   const body = req.body as {
     team?: string;
@@ -292,7 +388,34 @@ app.post('/api/applications', async (req, res) => {
     fullName?: string;
     skills?: string;
     motivation?: string;
+    githubUsername?: string;
   };
+
+  let applicantUser: GitHubUserProfile | null = session?.user ?? null;
+  if (!applicantUser && typeof body.githubUsername === 'string') {
+    const normalized = normalizeGitHubUsername(body.githubUsername);
+    if (isValidGitHubUsername(normalized)) {
+      const { user, rateLimited } = await fetchPublicGitHubUser(normalized);
+      if (user) {
+        applicantUser = user;
+      } else if (rateLimited) {
+        applicantUser = {
+          id: 0,
+          login: normalized,
+          name: null,
+          avatarUrl: `https://github.com/${encodeURIComponent(normalized)}.png`,
+          profileUrl: `https://github.com/${encodeURIComponent(normalized)}`,
+        };
+      }
+    }
+  }
+
+  if (!applicantUser) {
+    res.status(401).json({
+      error: 'Please look up and select a valid GitHub username before submitting an application.',
+    });
+    return;
+  }
 
   const team: TeamChoice | null =
     body.team === 'RED' || body.team === 'BLUE' ? body.team : null;
@@ -308,9 +431,9 @@ app.post('/api/applications', async (req, res) => {
 
   try {
     const application = await createApplicationRecord({
-      githubUsername: session.user.login,
-      githubAvatarUrl: session.user.avatarUrl,
-      githubProfileUrl: session.user.profileUrl,
+      githubUsername: applicantUser.login,
+      githubAvatarUrl: applicantUser.avatarUrl,
+      githubProfileUrl: applicantUser.profileUrl,
       fullName: fullName.slice(0, 120),
       team,
       department: department.slice(0, 120),
@@ -367,7 +490,11 @@ app.post('/api/applications/:id/sync', async (req, res) => {
 app.get('/api/admin/applications', async (req, res) => {
   const sessionCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const session = getSession(sessionCookie);
-  if (!session || session.user.login.toLowerCase() !== getAdminUsername()) {
+  if (
+    !session ||
+    session.authMethod !== 'oauth' ||
+    session.user.login.toLowerCase() !== getAdminUsername()
+  ) {
     res.status(403).json({ error: 'Admin authorization required (@nastylex)' });
     return;
   }
@@ -382,7 +509,11 @@ app.post('/api/admin/applications/:id/decision', async (req, res) => {
   }
   const sessionCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const session = getSession(sessionCookie);
-  if (!session || session.user.login.toLowerCase() !== getAdminUsername()) {
+  if (
+    !session ||
+    session.authMethod !== 'oauth' ||
+    session.user.login.toLowerCase() !== getAdminUsername()
+  ) {
     res.status(403).json({ error: 'Admin authorization required (@nastylex)' });
     return;
   }

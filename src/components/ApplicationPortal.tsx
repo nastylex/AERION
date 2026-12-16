@@ -4,14 +4,26 @@ import {
   Clock,
   ExternalLink,
   Github,
-  LogOut,
+  Loader2,
   RefreshCw,
+  Search,
   ShieldCheck,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
 import { TEAM_SPECS } from '../data/aerionData';
-import { isTrustedOAuthOrigin } from '../lib/oauthOrigin';
+
+export interface GitHubPublicUser {
+  id: number;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  profileUrl: string;
+  bio?: string | null;
+  publicRepos?: number | null;
+  followers?: number | null;
+}
 
 export interface GitHubAuthStatus {
   connected: boolean;
@@ -19,17 +31,8 @@ export interface GitHubAuthStatus {
   isAdmin: boolean;
   adminRepo: string;
   issueAutomationEnabled: boolean;
-  redirectUri?: string;
-  clientIdPrefix?: string | null;
-  appSettingsUrl?: string | null;
-  appName?: string | null;
-  user: {
-    id: number;
-    login: string;
-    name: string | null;
-    avatarUrl: string;
-    profileUrl: string;
-  } | null;
+  authMethod?: 'oauth' | 'public_lookup' | null;
+  user: GitHubPublicUser | null;
 }
 
 export interface TeamApplicationItem {
@@ -58,8 +61,86 @@ interface ApplicationPortalProps {
   selectedTeam: 'RED' | 'BLUE';
   authStatus: GitHubAuthStatus;
   onSelectTeam: (team: 'RED' | 'BLUE') => void;
+  onUserSelected: (user: GitHubPublicUser | null) => void;
   onClose: () => void;
   onAuthUpdated: () => Promise<void>;
+}
+
+const USERNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+
+async function fetchBrowserGitHubSearch(query: string): Promise<GitHubPublicUser[]> {
+  const clean = query.trim().replace(/^@+/, '');
+  if (!clean) return [];
+
+  const results: GitHubPublicUser[] = [];
+  const seen = new Set<string>();
+
+  if (USERNAME_PATTERN.test(clean)) {
+    try {
+      const exactResp = await fetch(
+        `https://api.github.com/users/${encodeURIComponent(clean)}`,
+      );
+      if (exactResp.ok) {
+        const raw = (await exactResp.json()) as {
+          id: number;
+          login: string;
+          name?: string | null;
+          avatar_url: string;
+          html_url: string;
+          bio?: string | null;
+          public_repos?: number;
+          followers?: number;
+        };
+        if (raw.login) {
+          seen.add(raw.login.toLowerCase());
+          results.push({
+            id: raw.id,
+            login: raw.login,
+            name: raw.name ?? null,
+            avatarUrl: raw.avatar_url,
+            profileUrl: raw.html_url,
+            bio: raw.bio ?? null,
+            publicRepos: typeof raw.public_repos === 'number' ? raw.public_repos : null,
+            followers: typeof raw.followers === 'number' ? raw.followers : null,
+          });
+        }
+      }
+    } catch {
+      // Fall through to search endpoint
+    }
+  }
+
+  try {
+    const searchResp = await fetch(
+      `https://api.github.com/search/users?q=${encodeURIComponent(clean)}&per_page=6`,
+    );
+    if (searchResp.ok) {
+      const data = (await searchResp.json()) as {
+        items?: Array<{
+          id: number;
+          login: string;
+          avatar_url: string;
+          html_url: string;
+        }>;
+      };
+      for (const item of data.items || []) {
+        const key = item.login.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push({
+          id: item.id,
+          login: item.login,
+          name: null,
+          avatarUrl: item.avatar_url,
+          profileUrl: item.html_url,
+        });
+      }
+    }
+  } catch {
+    // Ignore browser search fallback failures
+  }
+
+  return results;
 }
 
 export function ApplicationPortal({
@@ -67,11 +148,17 @@ export function ApplicationPortal({
   selectedTeam,
   authStatus,
   onSelectTeam,
+  onUserSelected,
   onClose,
   onAuthUpdated,
 }: ApplicationPortalProps) {
-  const [connecting, setConnecting] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [selectingLogin, setSelectingLogin] = useState<string | null>(null);
+  const [searchResults, setSearchResults] = useState<GitHubPublicUser[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+
   const [fullName, setFullName] = useState('');
   const [department, setDepartment] = useState(TEAM_SPECS[selectedTeam].departments[0]);
   const [skills, setSkills] = useState('');
@@ -82,21 +169,23 @@ export function ApplicationPortal({
   const [adminApps, setAdminApps] = useState<TeamApplicationItem[]>([]);
   const [syncingId, setSyncingId] = useState<string | null>(null);
 
-  const popupRef = useRef<Window | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
+  const debounceRef = useRef<number | null>(null);
+  const activeSearchIdRef = useRef(0);
+
+  const activeUser = authStatus.user;
 
   useEffect(() => {
     setDepartment(TEAM_SPECS[selectedTeam].departments[0]);
   }, [selectedTeam]);
 
   useEffect(() => {
-    if (authStatus.user?.name && !fullName) {
-      setFullName(authStatus.user.name);
+    if (activeUser?.name && !fullName) {
+      setFullName(activeUser.name);
     }
-  }, [authStatus.user, fullName]);
+  }, [activeUser, fullName]);
 
   const fetchApplications = useCallback(async () => {
-    if (!authStatus.connected) {
+    if (!activeUser) {
       setMyApps([]);
       setAdminApps([]);
       return;
@@ -105,7 +194,20 @@ export function ApplicationPortal({
       const res = await fetch('/api/applications/mine', { credentials: 'include' });
       if (res.ok) {
         const data = (await res.json()) as { applications: TeamApplicationItem[] };
-        setMyApps(data.applications);
+        if (data.applications.length > 0) {
+          setMyApps((prev) => {
+            const byId = new Map<string, TeamApplicationItem>();
+            for (const item of data.applications) byId.set(item.id, item);
+            for (const item of prev) {
+              if (!byId.has(item.id) && item.githubUsername.toLowerCase() === activeUser.login.toLowerCase()) {
+                byId.set(item.id, item);
+              }
+            }
+            return Array.from(byId.values()).sort((a, b) =>
+              b.createdAt.localeCompare(a.createdAt),
+            );
+          });
+        }
       }
       if (authStatus.isAdmin) {
         const adminRes = await fetch('/api/admin/applications', {
@@ -121,7 +223,7 @@ export function ApplicationPortal({
     } catch {
       // Ignore transient refresh failure
     }
-  }, [authStatus.connected, authStatus.isAdmin]);
+  }, [activeUser, authStatus.isAdmin]);
 
   useEffect(() => {
     if (isOpen) {
@@ -129,108 +231,200 @@ export function ApplicationPortal({
     }
   }, [isOpen, fetchApplications]);
 
-  const stopPolling = () => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
+  const runSearch = useCallback(async (raw: string) => {
+    const cleaned = raw.trim().replace(/^@+/, '');
+    if (!cleaned) {
+      setSearchResults([]);
+      setHasSearched(false);
+      setLookupError(null);
+      return;
     }
-  };
+
+    const requestId = ++activeSearchIdRef.current;
+    setSearching(true);
+    setLookupError(null);
+
+    try {
+      const resp = await fetch(
+        `/api/github/search?q=${encodeURIComponent(cleaned)}`,
+        { credentials: 'include' },
+      );
+
+      let users: GitHubPublicUser[] = [];
+      if (resp.status === 429) {
+        users = await fetchBrowserGitHubSearch(cleaned);
+      } else if (resp.ok) {
+        const data = (await resp.json()) as {
+          users?: GitHubPublicUser[];
+          rateLimited?: boolean;
+        };
+        users = data.users || [];
+        if (users.length === 0 && data.rateLimited) {
+          users = await fetchBrowserGitHubSearch(cleaned);
+        }
+      } else {
+        users = await fetchBrowserGitHubSearch(cleaned);
+      }
+
+      if (activeSearchIdRef.current !== requestId) return;
+      setSearchResults(users);
+      setHasSearched(true);
+      if (users.length === 0) {
+        setLookupError(`No public GitHub users found matching "${cleaned}".`);
+      }
+    } catch {
+      if (activeSearchIdRef.current !== requestId) return;
+      const fallbackUsers = await fetchBrowserGitHubSearch(cleaned);
+      setSearchResults(fallbackUsers);
+      setHasSearched(true);
+      if (fallbackUsers.length === 0) {
+        setLookupError('Could not reach GitHub public lookup right now.');
+      }
+    } finally {
+      if (activeSearchIdRef.current === requestId) {
+        setSearching(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    const completeSuccess = async () => {
-      stopPolling();
-      popupRef.current = null;
-      setConnecting(false);
-      setAuthError(null);
-      await onAuthUpdated();
-      await fetchApplications();
-    };
+    if (!isOpen || activeUser) return;
+    const trimmed = searchQuery.trim().replace(/^@+/, '');
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (trimmed.length < 2) {
+      if (!trimmed) {
+        setSearchResults([]);
+        setHasSearched(false);
+        setLookupError(null);
+      }
+      return;
+    }
+    debounceRef.current = window.setTimeout(() => {
+      runSearch(trimmed);
+    }, 350);
 
-    const completeError = (errorMsg?: string) => {
-      stopPolling();
-      popupRef.current = null;
-      setConnecting(false);
-      setAuthError(errorMsg || 'GitHub authentication failed.');
-    };
-
-    const handleMessage = async (event: MessageEvent) => {
-      if (!isTrustedOAuthOrigin(event.origin)) return;
-      if (!popupRef.current || event.source !== popupRef.current) return;
-
-      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
-        await completeSuccess();
-      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
-        completeError(event.data.error);
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
       }
     };
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel('aerion_oauth');
-      channel.onmessage = async (event: MessageEvent) => {
-        if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
-          await completeSuccess();
-        } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
-          completeError(event.data.error);
-        }
-      };
-    }
-
-    window.addEventListener('message', handleMessage);
-    return () => {
-      window.removeEventListener('message', handleMessage);
-      channel?.close();
-      stopPolling();
-    };
-  }, [onAuthUpdated, fetchApplications]);
+  }, [searchQuery, isOpen, activeUser, runSearch]);
 
   if (!isOpen) return null;
 
-  const handleGitHubSignIn = async () => {
-    setAuthError(null);
-    setConnecting(true);
+  const handleSelectProfile = async (candidate: GitHubPublicUser) => {
+    setLookupError(null);
+    setSelectingLogin(candidate.login);
     try {
-      const response = await fetch('/api/auth/url', { credentials: 'include' });
-      const data = (await response.json()) as { url?: string; error?: string };
-      if (!response.ok || !data.url) {
-        throw new Error(data.error || 'Unable to start GitHub OAuth flow.');
+      let hydrated = candidate;
+      if (candidate.name === null && candidate.bio === undefined) {
+        try {
+          const detailResp = await fetch(
+            `/api/github/user/${encodeURIComponent(candidate.login)}`,
+            { credentials: 'include' },
+          );
+          if (detailResp.ok) {
+            const detailData = (await detailResp.json()) as {
+              user?: GitHubPublicUser;
+            };
+            if (detailData.user) hydrated = detailData.user;
+          }
+        } catch {
+          // Keep candidate details
+        }
       }
 
-      const popup = window.open(data.url, 'oauth_popup', 'width=600,height=700');
-      if (!popup) {
-        setConnecting(false);
-        setAuthError('Popups are blocked. Please allow popups for this site and try again.');
-        return;
-      }
+      const res = await fetch('/api/profile/select', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: hydrated.login }),
+      });
 
-      popupRef.current = popup;
-      stopPolling();
-      pollTimerRef.current = window.setInterval(async () => {
-        if (!popup.closed) return;
-        stopPolling();
-        popupRef.current = null;
-        setConnecting(false);
+      if (res.ok) {
+        const data = (await res.json()) as { user?: GitHubPublicUser };
+        const selected = data.user || hydrated;
+        onUserSelected(selected);
+        if (selected.name) {
+          setFullName((prev) => prev || selected.name || '');
+        }
+        setSearchResults([]);
+        setHasSearched(false);
         await onAuthUpdated();
-        await fetchApplications();
-      }, 500);
-    } catch (err) {
-      setConnecting(false);
-      setAuthError(err instanceof Error ? err.message : 'GitHub sign-in error');
+      } else {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setLookupError(errData.error || 'Could not select GitHub profile.');
+      }
+    } catch {
+      onUserSelected(candidate);
+      setSearchResults([]);
+      setHasSearched(false);
+    } finally {
+      setSelectingLogin(null);
     }
   };
 
-  const handleLogout = async () => {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'include',
-    });
-    await onAuthUpdated();
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = searchQuery.trim().replace(/^@+/, '');
+    if (!cleaned) return;
+
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+
+    if (USERNAME_PATTERN.test(cleaned)) {
+      setSearching(true);
+      setLookupError(null);
+      try {
+        const exactResp = await fetch(
+          `/api/github/user/${encodeURIComponent(cleaned)}`,
+          { credentials: 'include' },
+        );
+        if (exactResp.ok) {
+          const data = (await exactResp.json()) as { user?: GitHubPublicUser };
+          if (data.user) {
+            await handleSelectProfile(data.user);
+            setSearching(false);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to search
+      }
+      setSearching(false);
+    }
+
+    await runSearch(cleaned);
+  };
+
+  const handleClearProfile = async () => {
+    try {
+      await fetch('/api/profile/clear', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Ignore network errors
+    }
+    onUserSelected(null);
     setMyApps([]);
     setAdminApps([]);
+    setSearchQuery('');
+    setSearchResults([]);
+    setHasSearched(false);
+    setLookupError(null);
+    await onAuthUpdated();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeUser) return;
+
     setSubmitError(null);
     setSubmitting(true);
     try {
@@ -244,6 +438,7 @@ export function ApplicationPortal({
           fullName,
           skills,
           motivation,
+          githubUsername: activeUser.login,
         }),
       });
       const data = (await res.json()) as {
@@ -255,6 +450,10 @@ export function ApplicationPortal({
       }
       setSkills('');
       setMotivation('');
+      setMyApps((prev) => [
+        data.application!,
+        ...prev.filter((item) => item.id !== data.application!.id),
+      ]);
       await fetchApplications();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Submission error');
@@ -298,15 +497,15 @@ export function ApplicationPortal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="portal-heading"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
     >
-      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-white/15 bg-[#0b0d15] p-6 sm:p-8 text-slate-100 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-5">
+      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[#f5f4f7]/15 bg-[#151210] p-6 sm:p-8 text-[#f5f4f7] shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[#f5f4f7]/10 pb-5">
           <div>
-            <p className="text-xs font-medium tracking-wide text-slate-400">
+            <p className="text-xs font-medium tracking-wide text-[#f5f4f7]/60">
               AERION Foundation · Dual-Team Intake
             </p>
-            <h2 id="portal-heading" className="mt-1 text-2xl font-bold text-white">
+            <h2 id="portal-heading" className="mt-1 text-3xl font-normal tracking-tight text-[#f5f4f7]">
               Apply to AERION Team {selectedTeam === 'RED' ? 'Red' : 'Blue'}
             </h2>
           </div>
@@ -314,7 +513,7 @@ export function ApplicationPortal({
             type="button"
             onClick={onClose}
             aria-label="Close application portal"
-            className="rounded-md p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400"
+            className="rounded-md p-2 text-[#f5f4f7]/60 transition-colors hover:bg-[#f5f4f7]/10 hover:text-[#f5f4f7] focus-visible:outline-2 focus-visible:outline-[#e7bd64]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -322,7 +521,7 @@ export function ApplicationPortal({
 
         {/* Step 1: Team Selection */}
         <div className="mt-6">
-          <p className="text-xs font-medium text-slate-400">01. Selected Team</p>
+          <p className="text-xs font-medium text-[#f5f4f7]/60">01. Selected Team</p>
           <div className="mt-2 grid grid-cols-2 gap-3">
             <button
               type="button"
@@ -330,7 +529,7 @@ export function ApplicationPortal({
               className={`rounded-md border px-4 py-3 text-left transition-colors ${
                 selectedTeam === 'BLUE'
                   ? 'border-blue-500 bg-blue-700 text-white'
-                  : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                  : 'border-[#f5f4f7]/15 bg-white/5 text-[#f5f4f7]/80 hover:bg-white/10'
               }`}
             >
               <span className="block text-sm font-semibold">Team Blue</span>
@@ -344,7 +543,7 @@ export function ApplicationPortal({
               className={`rounded-md border px-4 py-3 text-left transition-colors ${
                 selectedTeam === 'RED'
                   ? 'border-red-500 bg-red-700 text-white'
-                  : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                  : 'border-[#f5f4f7]/15 bg-white/5 text-[#f5f4f7]/80 hover:bg-white/10'
               }`}
             >
               <span className="block text-sm font-semibold">Team Red</span>
@@ -355,97 +554,167 @@ export function ApplicationPortal({
           </div>
         </div>
 
-        {/* Step 2: GitHub Authentication */}
-        <div className="mt-6 border-t border-white/10 pt-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium text-slate-400">
-                02. GitHub Authentication
-              </p>
-              <p className="mt-1 text-sm text-slate-300">
-                Sign in with GitHub so your username is verified automatically.
-              </p>
-            </div>
-
-            {authStatus.connected && authStatus.user ? (
-              <div className="flex items-center gap-3">
-                <a
-                  href={authStatus.user.profileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2 text-sm font-medium text-white hover:underline"
-                >
-                  <img
-                    src={authStatus.user.avatarUrl}
-                    alt={authStatus.user.login}
-                    referrerPolicy="no-referrer"
-                    className="h-6 w-6 rounded-full"
-                  />
-                  <span>@{authStatus.user.login}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="flex items-center gap-1.5 rounded-md border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleGitHubSignIn}
-                disabled={connecting}
-                className="flex items-center gap-2 whitespace-nowrap rounded-md bg-white px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-200 disabled:opacity-60"
-              >
-                <Github className="h-4 w-4" />
-                <span>{connecting ? 'Connecting...' : 'Sign in with GitHub'}</span>
-              </button>
-            )}
+        {/* Step 2: Public GitHub Profile Fetcher */}
+        <div className="mt-6 border-t border-[#f5f4f7]/10 pt-6">
+          <div>
+            <p className="text-xs font-medium text-[#f5f4f7]/60">
+              02. GitHub Public Profile Lookup
+            </p>
+            <p className="mt-1 text-sm text-[#f5f4f7]/80">
+              Search your GitHub username to fetch your handle and public profile picture.
+            </p>
           </div>
 
-          {!authStatus.configured && (
-            <p className="mt-3 text-xs text-amber-300">
-              GitHub sign-in is not configured yet.
-            </p>
-          )}
-
-          {authError && (
-            <div role="alert" className="mt-3 text-xs text-red-400">
-              <span>{authError}</span>
-              {authError.toLowerCase().includes('cookie') &&
-                typeof window !== 'undefined' &&
-                window.self !== window.top && (
-                  <>
-                    {' '}
+          {activeUser ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#f5f4f7]/15 bg-[#0e0904] p-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <img
+                  src={activeUser.avatarUrl}
+                  alt={activeUser.login}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 shrink-0 rounded-full border border-[#f5f4f7]/20 object-cover bg-[#17141d]"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[#f5f4f7] truncate">
+                      {activeUser.name || `@${activeUser.login}`}
+                    </span>
                     <a
-                      href={`${window.location.origin}/?join=${selectedTeam}`}
+                      href={activeUser.profileUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-blue-400 underline"
+                      className="inline-flex items-center gap-1 font-mono text-xs text-[#e7bd64] hover:underline"
                     >
-                      <span>Open standalone tab</span>
+                      <span>@{activeUser.login}</span>
                       <ExternalLink className="h-3 w-3" />
                     </a>
-                  </>
-                )}
+                  </div>
+                  {activeUser.bio ? (
+                    <p className="mt-1 line-clamp-1 text-xs text-[#f5f4f7]/65">
+                      {activeUser.bio}
+                    </p>
+                  ) : (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-[#e7bd64]">
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>Public GitHub profile attached</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleClearProfile}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#f5f4f7]/15 px-3 py-1.5 text-xs font-medium text-[#f5f4f7]/80 transition-colors hover:bg-[#f5f4f7]/10 hover:text-[#f5f4f7]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Change User</span>
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4">
+              <form onSubmit={handleSearchSubmit} className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#f5f4f7]/50" />
+                  <input
+                    id="github-username-search"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Enter GitHub username or search query..."
+                    aria-label="Search GitHub username"
+                    autoComplete="off"
+                    className="w-full rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] py-2.5 pl-9 pr-3 text-sm text-[#f5f4f7] placeholder:text-[#f5f4f7]/40 focus:border-[#e7bd64] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={searching || !searchQuery.trim()}
+                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-[#f5f4f7] px-4 py-2.5 text-xs font-semibold text-[#151510] transition-colors hover:bg-white disabled:opacity-50"
+                >
+                  {searching ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Github className="h-4 w-4" />
+                  )}
+                  <span>{searching ? 'Searching...' : 'Fetch'}</span>
+                </button>
+              </form>
+
+              {lookupError && (
+                <p role="alert" className="mt-2.5 text-xs text-red-400">
+                  {lookupError}
+                </p>
+              )}
+
+              {searchResults.length > 0 && (
+                <div className="mt-3 divide-y divide-[#f5f4f7]/10 rounded-lg border border-[#f5f4f7]/15 bg-[#0e0904] overflow-hidden">
+                  {searchResults.map((candidate) => (
+                    <div
+                      key={candidate.login}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-[#f5f4f7]/5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={candidate.avatarUrl}
+                          alt={candidate.login}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          className="h-9 w-9 shrink-0 rounded-full border border-[#f5f4f7]/15 object-cover bg-[#17141d]"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold text-[#f5f4f7]">
+                              @{candidate.login}
+                            </span>
+                            {candidate.name && (
+                              <span className="truncate text-xs text-[#f5f4f7]/60">
+                                {candidate.name}
+                              </span>
+                            )}
+                          </div>
+                          {candidate.bio && (
+                            <p className="truncate text-xs text-[#f5f4f7]/60">
+                              {candidate.bio}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectProfile(candidate)}
+                        disabled={selectingLogin === candidate.login}
+                        className="shrink-0 rounded-md border border-[#f5f4f7]/20 bg-[#f5f4f7]/10 px-3 py-1.5 text-xs font-semibold text-[#f5f4f7] transition-colors hover:bg-[#f5f4f7] hover:text-[#151510] disabled:opacity-60"
+                      >
+                        {selectingLogin === candidate.login ? 'Selecting...' : 'Select'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {hasSearched && !searching && searchResults.length === 0 && !lookupError && (
+                <p className="mt-2.5 text-xs text-[#f5f4f7]/60">
+                  No matching public GitHub accounts found.
+                </p>
+              )}
             </div>
           )}
         </div>
 
         {/* Step 3: Application Submission */}
-        {authStatus.connected && authStatus.user && (
-          <form onSubmit={handleSubmit} className="mt-6 border-t border-white/10 pt-6 space-y-4">
-            <p className="text-xs font-medium text-slate-400">
-              03. Application Details (Submitting as @{authStatus.user.login})
+        {activeUser && (
+          <form onSubmit={handleSubmit} className="mt-6 border-t border-[#f5f4f7]/10 pt-6 space-y-4">
+            <p className="text-xs font-medium text-[#f5f4f7]/60">
+              03. Application Details (Submitting as @{activeUser.login})
             </p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
                   htmlFor="applicant-name"
-                  className="block text-xs font-medium text-slate-300"
+                  className="block text-xs font-medium text-[#f5f4f7]/85"
                 >
                   Full Name
                 </label>
@@ -456,14 +725,14 @@ export function ApplicationPortal({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Your full name"
-                  className="mt-1.5 w-full rounded-md border border-white/15 bg-[#07080d] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] px-3 py-2 text-sm text-[#f5f4f7] placeholder:text-[#f5f4f7]/40 focus:border-[#e7bd64] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="applicant-department"
-                  className="block text-xs font-medium text-slate-300"
+                  className="block text-xs font-medium text-[#f5f4f7]/85"
                 >
                   Preferred Department
                 </label>
@@ -471,7 +740,7 @@ export function ApplicationPortal({
                   id="applicant-department"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-white/15 bg-[#07080d] px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] px-3 py-2 text-sm text-[#f5f4f7] focus:border-[#e7bd64] focus:outline-none"
                 >
                   {TEAM_SPECS[selectedTeam].departments.map((dept) => (
                     <option key={dept} value={dept}>
@@ -485,7 +754,7 @@ export function ApplicationPortal({
             <div>
               <label
                 htmlFor="applicant-skills"
-                className="block text-xs font-medium text-slate-300"
+                className="block text-xs font-medium text-[#f5f4f7]/85"
               >
                 Core Skills & Technical Stack
               </label>
@@ -496,14 +765,14 @@ export function ApplicationPortal({
                 value={skills}
                 onChange={(e) => setSkills(e.target.value)}
                 placeholder="e.g. TypeScript, Linux networking, RF/mesh systems, UI design"
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-[#07080d] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                className="mt-1.5 w-full rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] px-3 py-2 text-sm text-[#f5f4f7] placeholder:text-[#f5f4f7]/40 focus:border-[#e7bd64] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="applicant-motivation"
-                className="block text-xs font-medium text-slate-300"
+                className="block text-xs font-medium text-[#f5f4f7]/85"
               >
                 Why do you want to join AERION Team {isRed ? 'Red' : 'Blue'}?
               </label>
@@ -514,7 +783,7 @@ export function ApplicationPortal({
                 value={motivation}
                 onChange={(e) => setMotivation(e.target.value)}
                 placeholder="Share what you want to build or lead within AERION Foundation."
-                className="mt-1.5 w-full rounded-md border border-white/15 bg-[#07080d] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                className="mt-1.5 w-full rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] px-3 py-2 text-sm text-[#f5f4f7] placeholder:text-[#f5f4f7]/40 focus:border-[#e7bd64] focus:outline-none"
               />
             </div>
 
@@ -525,8 +794,8 @@ export function ApplicationPortal({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <p className="text-xs text-slate-400">
-                Creates a review issue for <span className="font-mono text-slate-200">@nastylex</span>{' '}
+              <p className="text-xs text-[#f5f4f7]/60">
+                Submits your application for <span className="font-mono text-[#f5f4f7]">@nastylex</span>{' '}
                 with status PENDING.
               </p>
               <button
@@ -539,69 +808,77 @@ export function ApplicationPortal({
                 }`}
               >
                 {submitting
-                  ? 'Creating Issue...'
-                  : `Create Issue to Join Team ${isRed ? 'Red' : 'Blue'}`}
+                  ? 'Submitting...'
+                  : `Submit Application to Team ${isRed ? 'Red' : 'Blue'}`}
               </button>
             </div>
           </form>
         )}
 
         {/* Submitted Applications Tracker */}
-        {authStatus.connected && myApps.length > 0 && (
-          <div className="mt-6 border-t border-white/10 pt-6">
-            <p className="text-xs font-medium text-slate-400">
+        {activeUser && myApps.length > 0 && (
+          <div className="mt-6 border-t border-[#f5f4f7]/10 pt-6">
+            <p className="text-xs font-medium text-[#f5f4f7]/60">
               04. Your Application Status
             </p>
             <div className="mt-3 space-y-3">
               {myApps.map((item) => (
                 <div
                   key={item.id}
-                  className="rounded-md border border-white/10 bg-[#07080d] p-4"
+                  className="rounded-md border border-[#f5f4f7]/15 bg-[#0e0904] p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-semibold text-white">
+                    <div className="text-sm font-semibold text-[#f5f4f7]">
                       AERION Team {item.team === 'RED' ? 'Red' : 'Blue'} ·{' '}
-                      <span className="font-normal text-slate-300">
+                      <span className="font-normal text-[#f5f4f7]/75">
                         {item.department}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 text-xs font-medium">
                       {item.status === 'PENDING' && (
                         <>
-                          <Clock className="h-3.5 w-3.5 text-amber-400" />
-                          <span className="text-amber-300">PENDING</span>
+                          <Clock className="h-3.5 w-3.5 text-[#F0A060]" />
+                          <span className="text-[#f7e6c4]">PENDING</span>
                         </>
                       )}
                       {item.status === 'APPROVED' && (
                         <>
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                          <span className="text-emerald-300">APPROVED</span>
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#e7bd64]" />
+                          <span className="text-[#e7bd64]">APPROVED</span>
                         </>
                       )}
                       {item.status === 'REJECTED' && (
                         <>
-                          <XCircle className="h-3.5 w-3.5 text-red-400" />
-                          <span className="text-red-300">REJECTED</span>
+                          <XCircle className="h-3.5 w-3.5 text-[#FF7FB0]" />
+                          <span className="text-[#FF7FB0]">REJECTED</span>
                         </>
                       )}
                     </div>
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                    <span>Applicant: @{item.githubUsername}</span>
+                  <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-[#f5f4f7]/65">
+                    <span className="inline-flex items-center gap-1.5">
+                      <img
+                        src={item.githubAvatarUrl}
+                        alt={item.githubUsername}
+                        referrerPolicy="no-referrer"
+                        className="h-4 w-4 rounded-full object-cover"
+                      />
+                      <span>@{item.githubUsername}</span>
+                    </span>
                     {item.issueUrl && (
                       <a
                         href={item.issueUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-[#e7bd64] hover:underline"
                       >
                         <span>GitHub Issue #{item.issueNumber}</span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
                     {item.orgInvitationSent && item.orgName && (
-                      <span className="text-emerald-300">
+                      <span className="text-[#e7bd64]">
                         Org invitation dispatched to {item.orgName}
                       </span>
                     )}
@@ -613,7 +890,7 @@ export function ApplicationPortal({
                         type="button"
                         onClick={() => handleSync(item.id)}
                         disabled={syncingId === item.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#f5f4f7]/15 px-3 py-1.5 text-xs font-medium text-[#f5f4f7] hover:bg-[#f5f4f7]/10"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${syncingId === item.id ? 'animate-spin' : ''}`}

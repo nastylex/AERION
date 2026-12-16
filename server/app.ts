@@ -29,6 +29,7 @@ import {
 import {
   getGitHubAppDiagnostics,
   isGitHubAppConfigured,
+  verifyAllGitHubSecrets,
 } from './githubAppAuth.ts';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -238,6 +239,9 @@ app.get('/api/auth/status', async (req, res) => {
   const configured = Boolean(clientId && getCleanEnv('GITHUB_CLIENT_SECRET'));
   const appDiag = await getGitHubAppDiagnostics();
   const appMeta = appDiag.info;
+  const adminRepo = resolveAdminRepo();
+  const verification =
+    req.query['verify'] === '1' ? await verifyAllGitHubSecrets(adminRepo) : undefined;
   res.json({
     connected: Boolean(session),
     configured,
@@ -245,7 +249,7 @@ app.get('/api/auth/status', async (req, res) => {
     isAdmin: session
       ? session.user.login.toLowerCase() === getAdminUsername()
       : false,
-    adminRepo: resolveAdminRepo()?.fullRepo || 'nastylex/AERION',
+    adminRepo: adminRepo?.fullRepo || 'nastylex/AERION',
     issueAutomationEnabled: isGitHubAppConfigured(),
     redirectUri: getRedirectUri(req, '/auth/callback'),
     clientIdPrefix: clientId ? `${clientId.slice(0, 8)}...` : null,
@@ -254,6 +258,7 @@ app.get('/api/auth/status', async (req, res) => {
       : null,
     appName: appMeta?.name ?? null,
     appAuthError: appDiag.error,
+    ...(verification ? { verification } : {}),
   });
 });
 
@@ -402,7 +407,7 @@ app.post('/api/admin/applications/:id/decision', async (req, res) => {
 });
 
 app.post('/api/github/webhook', async (req, res) => {
-  const secret = process.env['GITHUB_WEBHOOK_SECRET']?.trim();
+  const secret = getCleanEnv('GITHUB_WEBHOOK_SECRET');
   if (secret) {
     const sig = req.headers['x-hub-signature-256'];
     const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;

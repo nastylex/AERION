@@ -39,13 +39,23 @@ const DEFAULT_ADMIN_REPO = 'nastylex/AERION';
 const DEFAULT_ADMIN_USERNAME = 'nastylex';
 const ISSUE_SYNC_TTL_MS = 15 * 1000;
 
+function cleanEnv(name: string): string {
+  let raw = process.env[name]?.trim() || '';
+  if (
+    (raw.startsWith('"') && raw.endsWith('"')) ||
+    (raw.startsWith("'") && raw.endsWith("'"))
+  ) {
+    raw = raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
 export function getAdminUsername(): string {
-  return (process.env['GITHUB_ADMIN_USERNAME'] || DEFAULT_ADMIN_USERNAME).toLowerCase();
+  return (cleanEnv('GITHUB_ADMIN_USERNAME') || DEFAULT_ADMIN_USERNAME).toLowerCase();
 }
 
 export function resolveAdminRepo(): { owner: string; repoName: string; fullRepo: string } | null {
-  const raw = (process.env['GITHUB_ADMIN_REPO'] || DEFAULT_ADMIN_REPO)
-    .trim()
+  const raw = (cleanEnv('GITHUB_ADMIN_REPO') || DEFAULT_ADMIN_REPO)
     .replace(/^\/+|\/+$/g, '');
   if (!raw) return null;
   if (!raw.includes('/')) {
@@ -58,11 +68,10 @@ export function resolveAdminRepo(): { owner: string; repoName: string; fullRepo:
 }
 
 export function getTargetOrgForTeam(team: TeamChoice): string | null {
-  const raw =
+  const trimmed =
     team === 'RED'
-      ? process.env['GITHUB_RED_ORG']
-      : process.env['GITHUB_BLUE_ORG'];
-  const trimmed = raw?.trim();
+      ? cleanEnv('GITHUB_RED_ORG')
+      : cleanEnv('GITHUB_BLUE_ORG');
   return trimmed ? trimmed : null;
 }
 

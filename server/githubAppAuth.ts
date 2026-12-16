@@ -13,16 +13,20 @@ const globalStore = globalThis as typeof globalThis & {
 const tokenCache = (globalStore.__aerionGitHubAppTokenCache ??= new Map());
 const installationIdCache = (globalStore.__aerionGitHubInstallationIds ??= new Map());
 
-function getNormalizedPrivateKey(): string | null {
-  let raw = process.env['GITHUB_APP_PRIVATE_KEY']?.trim();
-  if (!raw) return null;
-
+function cleanEnv(name: string): string {
+  let raw = process.env[name]?.trim() || '';
   if (
     (raw.startsWith('"') && raw.endsWith('"')) ||
     (raw.startsWith("'") && raw.endsWith("'"))
   ) {
     raw = raw.slice(1, -1).trim();
   }
+  return raw;
+}
+
+function getNormalizedPrivateKey(): string | null {
+  let raw = cleanEnv('GITHUB_APP_PRIVATE_KEY');
+  if (!raw) return null;
 
   raw = raw.replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
 
@@ -52,7 +56,7 @@ function getNormalizedPrivateKey(): string | null {
 }
 
 export function isGitHubAppConfigured(): boolean {
-  const appId = process.env['GITHUB_APP_ID']?.trim();
+  const appId = cleanEnv('GITHUB_APP_ID');
   const privateKey = getNormalizedPrivateKey();
   return Boolean(appId && privateKey);
 }
@@ -66,7 +70,7 @@ function base64UrlEncode(input: string | Buffer): string {
 }
 
 export function createGitHubAppJwt(): string {
-  const appId = process.env['GITHUB_APP_ID']?.trim();
+  const appId = cleanEnv('GITHUB_APP_ID');
   const privateKey = getNormalizedPrivateKey();
   if (!appId || !privateKey) {
     throw new Error('GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be configured.');
@@ -108,11 +112,6 @@ async function resolveRepoInstallationId(
   owner: string,
   repo: string,
 ): Promise<number | null> {
-  const explicitId = Number(process.env['GITHUB_APP_INSTALLATION_ID']?.trim());
-  if (Number.isInteger(explicitId) && explicitId > 0) {
-    return explicitId;
-  }
-
   const cacheKey = `repo:${owner.toLowerCase()}/${repo.toLowerCase()}`;
   const cached = installationIdCache.get(cacheKey);
   if (cached) return cached;
@@ -123,15 +122,22 @@ async function resolveRepoInstallationId(
     { headers: getAppJwtHeaders(jwt) },
   );
 
-  if (!response.ok) {
+  if (response.ok) {
+    const data = (await response.json()) as { id?: number };
+    if (data.id) {
+      installationIdCache.set(cacheKey, data.id);
+      return data.id;
+    }
+  } else {
     console.warn(`Failed to resolve GitHub App installation for ${owner}/${repo} (${response.status})`);
-    return null;
   }
 
-  const data = (await response.json()) as { id?: number };
-  if (!data.id) return null;
-  installationIdCache.set(cacheKey, data.id);
-  return data.id;
+  const explicitId = Number(cleanEnv('GITHUB_APP_INSTALLATION_ID'));
+  if (Number.isInteger(explicitId) && explicitId > 0) {
+    return explicitId;
+  }
+
+  return null;
 }
 
 async function resolveOrgInstallationId(org: string): Promise<number | null> {
@@ -224,9 +230,13 @@ export async function getOrgInstallationToken(org: string): Promise<string | nul
 }
 
 export interface GitHubAppPublicInfo {
+  id: number;
   name: string;
   slug: string;
   htmlUrl: string;
+  clientId?: string;
+  events?: string[];
+  permissions?: Record<string, string>;
 }
 
 export interface GitHubAppDiagnosticResult {
@@ -260,18 +270,26 @@ export async function getGitHubAppDiagnostics(): Promise<GitHubAppDiagnosticResu
       return { info: null, error: msg };
     }
     const data = (await resp.json()) as {
+      id?: number;
       name?: string;
       slug?: string;
       html_url?: string;
+      client_id?: string;
+      events?: string[];
+      permissions?: Record<string, string>;
     };
-    if (!data.slug || !data.name) {
+    if (!data.slug || !data.name || !data.id) {
       return { info: null, error: 'Invalid /app response from GitHub' };
     }
     const result: GitHubAppDiagnosticResult = {
       info: {
+        id: data.id,
         name: data.name,
         slug: data.slug,
         htmlUrl: data.html_url || `https://github.com/apps/${data.slug}`,
+        clientId: data.client_id,
+        events: data.events || [],
+        permissions: data.permissions || {},
       },
       error: null,
     };
@@ -284,3 +302,301 @@ export async function getGitHubAppDiagnostics(): Promise<GitHubAppDiagnosticResu
     };
   }
 }
+
+export interface GitHubSecretsVerification {
+  clientId: { configured: boolean; matchesApp: boolean | null };
+  clientSecret: { configured: boolean; valid: boolean | null; status: number | null };
+  appIdAndKey: {
+    configured: boolean;
+    valid: boolean;
+    appIdMatches: boolean | null;
+    issueCommentEventSubscribed: boolean | null;
+    error: string | null;
+  };
+  adminRepo: {
+    configured: boolean;
+    hasOwnerPrefix: boolean;
+    installationOk: boolean;
+    tokenMintOk: boolean;
+    repoAccessOk: boolean;
+    issuesEnabled: boolean | null;
+    issuesWritePermission: boolean | null;
+    resolvedInstallationId: number | null;
+    error: string | null;
+  };
+  installationIdEnv: {
+    configured: boolean;
+    validInt: boolean;
+    tokenMintOk: boolean | null;
+    matchesAdminRepoInstallation: boolean | null;
+    status: number | null;
+  };
+  redOrg: {
+    configured: boolean;
+    installationOk: boolean | null;
+    tokenMintOk: boolean | null;
+    membersWritePermission: boolean | null;
+    status: number | null;
+  };
+  blueOrg: {
+    configured: boolean;
+    installationOk: boolean | null;
+    tokenMintOk: boolean | null;
+    membersWritePermission: boolean | null;
+    status: number | null;
+  };
+  webhookSecret: {
+    configured: boolean;
+    strongLength: boolean;
+  };
+}
+
+async function verifyOrgSecret(
+  orgName: string,
+  jwt: string | null,
+): Promise<{
+  configured: boolean;
+  installationOk: boolean | null;
+  tokenMintOk: boolean | null;
+  membersWritePermission: boolean | null;
+  status: number | null;
+}> {
+  if (!orgName) {
+    return {
+      configured: false,
+      installationOk: null,
+      tokenMintOk: null,
+      membersWritePermission: null,
+      status: null,
+    };
+  }
+  if (!jwt) {
+    return {
+      configured: true,
+      installationOk: false,
+      tokenMintOk: false,
+      membersWritePermission: null,
+      status: null,
+    };
+  }
+
+  try {
+    const instResp = await fetch(
+      `https://api.github.com/orgs/${encodeURIComponent(orgName)}/installation`,
+      { headers: getAppJwtHeaders(jwt) },
+    );
+    if (!instResp.ok) {
+      return {
+        configured: true,
+        installationOk: false,
+        tokenMintOk: false,
+        membersWritePermission: null,
+        status: instResp.status,
+      };
+    }
+    const instData = (await instResp.json()) as {
+      id?: number;
+      permissions?: Record<string, string>;
+    };
+    const token = instData.id ? await getInstallationAccessToken(instData.id) : null;
+    return {
+      configured: true,
+      installationOk: true,
+      tokenMintOk: Boolean(token),
+      membersWritePermission: instData.permissions?.['members'] === 'write',
+      status: instResp.status,
+    };
+  } catch {
+    return {
+      configured: true,
+      installationOk: false,
+      tokenMintOk: false,
+      membersWritePermission: null,
+      status: null,
+    };
+  }
+}
+
+export async function verifyAllGitHubSecrets(
+  adminRepo: { owner: string; repoName: string; fullRepo: string } | null,
+): Promise<GitHubSecretsVerification> {
+  const clientId = cleanEnv('GITHUB_CLIENT_ID');
+  const clientSecret = cleanEnv('GITHUB_CLIENT_SECRET');
+  const appIdStr = cleanEnv('GITHUB_APP_ID');
+  const rawAdminRepo = cleanEnv('GITHUB_ADMIN_REPO');
+  const explicitInstStr = cleanEnv('GITHUB_APP_INSTALLATION_ID');
+  const redOrg = cleanEnv('GITHUB_RED_ORG');
+  const blueOrg = cleanEnv('GITHUB_BLUE_ORG');
+  const webhookSecret = cleanEnv('GITHUB_WEBHOOK_SECRET');
+
+  const appDiag = await getGitHubAppDiagnostics();
+  let jwt: string | null = null;
+  try {
+    if (isGitHubAppConfigured()) {
+      jwt = createGitHubAppJwt();
+    }
+  } catch {
+    jwt = null;
+  }
+
+  let clientSecretValid: boolean | null = null;
+  let clientSecretStatus: number | null = null;
+  if (clientId && clientSecret) {
+    try {
+      const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+      const tokenCheckResp = await fetch(
+        `https://api.github.com/applications/${encodeURIComponent(clientId)}/token`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Basic ${basic}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'AERION-Foundation-Portal',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ access_token: 'gho_aerion_secret_check_probe' }),
+        },
+      );
+      clientSecretStatus = tokenCheckResp.status;
+      clientSecretValid = tokenCheckResp.status === 404 || tokenCheckResp.status === 200;
+    } catch {
+      clientSecretValid = null;
+    }
+  }
+
+  let repoInstId: number | null = null;
+  let repoInstOk = false;
+  let repoTokenOk = false;
+  let repoAccessOk = false;
+  let issuesEnabled: boolean | null = null;
+  let issuesWritePermission: boolean | null = null;
+  let repoError: string | null = null;
+
+  if (adminRepo && jwt) {
+    try {
+      const instResp = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(adminRepo.owner)}/${encodeURIComponent(adminRepo.repoName)}/installation`,
+        { headers: getAppJwtHeaders(jwt) },
+      );
+      if (instResp.ok) {
+        const instData = (await instResp.json()) as {
+          id?: number;
+          permissions?: Record<string, string>;
+        };
+        repoInstId = instData.id ?? null;
+        repoInstOk = Boolean(repoInstId);
+        issuesWritePermission = instData.permissions?.['issues'] === 'write';
+        if (repoInstId) {
+          const token = await getInstallationAccessToken(repoInstId);
+          repoTokenOk = Boolean(token);
+          if (token) {
+            const repoResp = await fetch(
+              `https://api.github.com/repos/${encodeURIComponent(adminRepo.owner)}/${encodeURIComponent(adminRepo.repoName)}`,
+              {
+                headers: {
+                  Accept: 'application/vnd.github+json',
+                  Authorization: `Bearer ${token}`,
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'User-Agent': 'AERION-Foundation-Portal',
+                },
+              },
+            );
+            repoAccessOk = repoResp.ok;
+            if (repoResp.ok) {
+              const repoJson = (await repoResp.json()) as { has_issues?: boolean };
+              issuesEnabled = Boolean(repoJson.has_issues);
+            } else {
+              repoError = `Repo API returned ${repoResp.status}`;
+            }
+          } else {
+            repoError = 'Failed to mint installation token';
+          }
+        }
+      } else {
+        repoError = `Repo installation lookup failed (${instResp.status})`;
+      }
+    } catch (err) {
+      repoError = err instanceof Error ? err.message : 'Repo check failed';
+    }
+  } else if (!adminRepo) {
+    repoError = 'GITHUB_ADMIN_REPO missing or invalid';
+  } else {
+    repoError = 'GitHub App JWT unavailable';
+  }
+
+  const explicitInstNum = Number(explicitInstStr);
+  const explicitValidInt =
+    Boolean(explicitInstStr) && Number.isInteger(explicitInstNum) && explicitInstNum > 0;
+  let explicitTokenMintOk: boolean | null = null;
+  let explicitStatus: number | null = null;
+  if (explicitValidInt && jwt) {
+    try {
+      const resp = await fetch(
+        `https://api.github.com/app/installations/${explicitInstNum}/access_tokens`,
+        {
+          method: 'POST',
+          headers: getAppJwtHeaders(jwt),
+        },
+      );
+      explicitStatus = resp.status;
+      explicitTokenMintOk = resp.ok;
+    } catch {
+      explicitTokenMintOk = false;
+    }
+  }
+
+  const [redOrgResult, blueOrgResult] = await Promise.all([
+    verifyOrgSecret(redOrg, jwt),
+    verifyOrgSecret(blueOrg, jwt),
+  ]);
+
+  return {
+    clientId: {
+      configured: Boolean(clientId),
+      matchesApp:
+        clientId && appDiag.info?.clientId ? appDiag.info.clientId === clientId : null,
+    },
+    clientSecret: {
+      configured: Boolean(clientSecret),
+      valid: clientSecretValid,
+      status: clientSecretStatus,
+    },
+    appIdAndKey: {
+      configured: isGitHubAppConfigured(),
+      valid: Boolean(appDiag.info),
+      appIdMatches:
+        appIdStr && appDiag.info?.id ? String(appDiag.info.id) === appIdStr : null,
+      issueCommentEventSubscribed: appDiag.info?.events
+        ? appDiag.info.events.includes('issue_comment')
+        : null,
+      error: appDiag.error,
+    },
+    adminRepo: {
+      configured: Boolean(rawAdminRepo),
+      hasOwnerPrefix: rawAdminRepo.includes('/'),
+      installationOk: repoInstOk,
+      tokenMintOk: repoTokenOk,
+      repoAccessOk,
+      issuesEnabled,
+      issuesWritePermission,
+      resolvedInstallationId: repoInstId,
+      error: repoError,
+    },
+    installationIdEnv: {
+      configured: Boolean(explicitInstStr),
+      validInt: explicitValidInt,
+      tokenMintOk: explicitTokenMintOk,
+      matchesAdminRepoInstallation:
+        explicitValidInt && repoInstId ? explicitInstNum === repoInstId : null,
+      status: explicitStatus,
+    },
+    redOrg: redOrgResult,
+    blueOrg: blueOrgResult,
+    webhookSecret: {
+      configured: Boolean(webhookSecret),
+      strongLength: webhookSecret.length >= 16,
+    },
+  };
+}
+

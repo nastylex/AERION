@@ -59,7 +59,7 @@
 
 .orbital { background: #02050d; font-family: Arial, sans-serif }
 .orbital button { cursor: pointer }
-.orbital header, .orbital nav, .brand, .pill, .explore, .controls {
+.orbital header, .orbital header nav, .brand, .pill, .explore, .controls {
   display: flex;
   align-items: center;
   gap: 1em;
@@ -80,8 +80,8 @@
   transform: scale(2.75);
   pointer-events: none;
 }
-.orbital nav { gap: 3vw; color: #c6d1df }
-.orbital nav a:hover { color: #78caff }
+.orbital header nav { gap: 3vw; color: #c6d1df }
+.orbital header nav a:hover { color: #78caff }
 .pill {
   border: 1px solid #ffffff55;
   border-radius: 40px;
@@ -164,8 +164,8 @@
 #dashboard { padding: 6vh 3vw; min-height: 100svh }
 @media (max-width: 820px) {
   .toggle { display: block }
-  .orbital nav { display: none }
-  .orbital nav.expanded { display: flex; position: absolute; inset: 100% 0 auto; background: #060e21; flex-direction: column; padding: 24px; gap: 21px }
+  .orbital header nav { display: none }
+  .orbital header nav.expanded { display: flex; position: absolute; inset: 100% 0 auto; background: #060e21; flex-direction: column; padding: 24px; gap: 21px }
   .orbital header .pill { margin-left: auto; padding: 9px 13px; font-size: 12px }
   .orbital .brand { font-size: 14px }
   .title h1 { font-size: 17vw; margin: 22px auto }

@@ -188,7 +188,7 @@ export function App() {
           </div>
           <small>Music platform</small>
           <h2>OneBeat</h2>
-          <p>Discover and stream music together. Built by AERION and RychBIO.</p>
+          <p>Discover and stream music together. Built by AERION and Rych BioTech.</p>
           <button className="pill" onClick={() => dashboard('onebeat')}>Meet the developers <ArrowDown size={16}/></button>
         </section>
         <section id="teams">

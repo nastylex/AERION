@@ -1113,7 +1113,7 @@ export function EnergyFibresCanvas({
 
     const drawFrame = (now: number) => {
       if (disposed) return;
-      if (document.hidden) {
+      if (document.hidden || storyRef.current.scrollS === 0) {
         rafId = requestAnimationFrame(drawFrame);
         return;
       }

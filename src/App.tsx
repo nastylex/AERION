@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUpRight } from 'lucide-react';
+import { Airflow } from './components/Airflow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TopNav, type DashboardTab } from './components/TopNav';
 import {
@@ -176,6 +178,7 @@ export function App() {
         const slideVh = -75 * heroExit;
         heroBoxRef.current.style.transform = `translate3d(0, ${slideVh}vh, 0)`;
         heroBoxRef.current.style.opacity = String(1 - heroExit);
+        heroBoxRef.current.inert = heroExit > 0.75;
         heroBoxRef.current.style.pointerEvents = heroExit > 0.75 ? 'none' : 'auto';
       }
 
@@ -225,7 +228,7 @@ export function App() {
       if (now - lastUiSync > 32) {
         lastUiSync = now;
         setNavVisible(introSec >= 0.067 || prefersReduced);
-        setHeroScrambleElapsed(prefersReduced ? 3 : Math.max(0, introSec - 0.13));
+        setHeroScrambleElapsed(prefersReduced ? 3 : Math.min(3, Math.max(0, introSec - 0.13)));
         setHeroCtaClip(
           prefersReduced
             ? 1
@@ -296,8 +299,9 @@ export function App() {
       />
 
       {/* Single fixed stage */}
-      <div id="stage" className="fixed inset-0 overflow-hidden">
+      <div id="stage" data-beat={activeBeat} className="fixed inset-0 overflow-hidden">
         <EnergyFibresCanvas storyRef={storyRef} />
+        <Airflow story={storyRef} />
 
         <TopNav
           visible={navVisible}
@@ -306,14 +310,8 @@ export function App() {
           onOpenPortal={() => setPortalOpen(true)}
         />
 
-        {/* MOMENT 1: HERO (left 71u, vertically centred minus 185u; mobile bottom 12vh) */}
-        <div
-          ref={heroBoxRef}
-          className="fixed inset-0 z-10 pointer-events-none flex items-end min-[821px]:items-center"
-        >
-          <div
-            className="w-full px-[22px] pb-[12vh] min-[821px]:pb-0 min-[821px]:px-0 min-[821px]:ml-[calc(71*var(--u))] min-[821px]:-mt-[calc(185*var(--u))] max-w-[560px]"
-          >
+        <div ref={heroBoxRef} className="hero fixed inset-0 z-10 flex">
+          <div className="intro">
             <div className="flex items-center gap-2.5 text-[11px] font-medium uppercase tracking-[0.24em] text-[#e7bd64]">
               <EyebrowRing />
               <ScrambleText
@@ -348,13 +346,10 @@ export function App() {
               style={{ opacity: heroBodyOpacity }}
               className="mt-5 max-w-[440px] text-sm sm:text-[calc(15*var(--u))] leading-[1.55] text-[rgba(245,244,247,0.62)]"
             >
-              A resilient ecosystem for software platforms, low-latency LTE, and
-              mesh telecom infrastructure—built cleanly for real reach without
-              limits.
+              We build software, low-latency LTE networks, and offline mesh systems to keep communities connected.
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              {/* White pill with gold radial + disc wipe open */}
               <button
                 type="button"
                 onClick={() => setPortalOpen(true)}
@@ -365,14 +360,9 @@ export function App() {
               >
                 <span>JOIN A TEAM</span>
                 <span
-                  style={{
-                    background:
-                      'radial-gradient(circle at 35% 35%, #f7e6c4, #e7bd64 60%, #a56e36 100%)',
-                  }}
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-sm font-medium text-[#151210]"
                   aria-hidden="true"
                 >
-                  +
+                  <ArrowUpRight size={17} />
                 </span>
               </button>
 
@@ -391,6 +381,12 @@ export function App() {
             </div>
           </div>
         </div>
+
+        {activeBeat === 'vision' && (
+          <button className="scroll-guide" onClick={() => handleJumpToBeat('platform')}>
+            <span aria-hidden="true"><ArrowDown size={16} /></span> Scroll to explore
+          </button>
+        )}
 
         {/* MOMENT 2: SECTION B — PLATFORM (left 71u, centre + 66u) */}
         <div
@@ -496,19 +492,19 @@ export function App() {
         </div>
 
         {/* Subtle bottom-right chapter indicator & quick jump */}
-        <div className="fixed bottom-4 right-4 z-30 hidden sm:flex items-center gap-1 rounded-full border border-[#f5f4f7]/12 bg-[#151210]/88 p-1">
+        <div className="steps fixed bottom-4 right-4 z-30 hidden sm:flex items-center gap-1 rounded-full border border-[#f5f4f7]/12 bg-[#151210]/88 p-1">
           {(
             [
               { id: 'vision', label: '01' },
               { id: 'platform', label: '02' },
               { id: 'solution', label: '03' },
-              { id: 'dashboard', label: '04 Dashboard' },
+              { id: 'dashboard', label: '04' },
             ] as const
           ).map((step) => {
             const active = activeBeat === step.id;
             return (
               <button
-                key={step.id}
+                key={step.id} aria-label={step.id} aria-current={active || undefined}
                 type="button"
                 onClick={() => handleJumpToBeat(step.id)}
                 className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-mono transition-colors ${

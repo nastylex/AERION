@@ -108,7 +108,7 @@ export function App() {
   return (
     <div className="orbital">
       <header>
-        <a className="brand" href="#home"><i /> AERION</a>
+        <a className="brand" href="#home"><img src="/media/logo.png" alt="" /> AERION</a>
         <nav className={menu ? 'expanded' : ''} onClick={() => setMenu(false)}>
           <a href="#mission">Mission</a>
           <a href="#projects">Projects</a>

@@ -72,14 +72,13 @@
   padding: 3.5svh 5vw;
   font-size: 14px;
 }
-.brand { font-weight: bold; font-size: 19px; letter-spacing: .14em }
-.brand i {
-  width: 6px;
-  height: 21px;
-  background: white;
-  box-shadow: -9px 0 #62aeff, 9px 0 white;
-  transform: skew(-22deg);
-  margin-left: 12px;
+.orbital .brand { gap: .5em; font-weight: bold; font-size: 19px; letter-spacing: .14em }
+.brand img {
+  width: 1.75em;
+  height: 1.75em;
+  /* Scale away the transparent padding around the mark. */
+  transform: scale(2.75);
+  pointer-events: none;
 }
 .orbital nav { gap: 3vw; color: #c6d1df }
 .orbital nav a:hover { color: #78caff }
@@ -168,7 +167,7 @@
   .orbital nav { display: none }
   .orbital nav.expanded { display: flex; position: absolute; inset: 100% 0 auto; background: #060e21; flex-direction: column; padding: 24px; gap: 21px }
   .orbital header .pill { margin-left: auto; padding: 9px 13px; font-size: 12px }
-  .brand { font-size: 14px }
+  .orbital .brand { font-size: 14px }
   .title h1 { font-size: 17vw; margin: 22px auto }
   .title p { padding-inline: 6vw }
   .coordinates { display: none }
